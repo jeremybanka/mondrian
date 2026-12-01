@@ -1,4 +1,4 @@
-import { useO } from "@atom.io/react"
+import { useValue } from "@atom.io/react"
 import { scaleLinear } from "@visx/scale"
 import { LinePath } from "@visx/shape"
 
@@ -6,7 +6,7 @@ import css from "./PdfPortrait.module.css"
 import { drawingXAtom } from "./state.ts"
 
 export function PdfPortrait() {
-	const x = useO(drawingXAtom)
+	const x = useValue(drawingXAtom)
 	const frame = scaleLinear({ domain: [0, 300], range: [48, 298] })
 	return (
 		<pdf-portrait className={css.class}>

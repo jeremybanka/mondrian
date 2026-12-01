@@ -1,4 +1,4 @@
-import { useI, useO } from "@atom.io/react"
+import { useSetter, useValue } from "@atom.io/react"
 import { LinkVertical } from "@visx/shape"
 
 import { objectDetails } from "./chapters.ts"
@@ -25,11 +25,11 @@ const edges = [
 ]
 
 export function ObjectExplorer() {
-	const selected = useO(selectedObjectAtom)
-	const select = useI(selectedObjectAtom)
-	const representation = useO(representationAtom)
-	const setRepresentation = useI(representationAtom)
-	const x = useO(drawingXAtom)
+	const selected = useValue(selectedObjectAtom)
+	const select = useSetter(selectedObjectAtom)
+	const representation = useValue(representationAtom)
+	const setRepresentation = useSetter(representationAtom)
+	const x = useValue(drawingXAtom)
 	const object =
 		objectDetails.find((entry) => entry.id === selected) ?? objectDetails[2]
 	return (

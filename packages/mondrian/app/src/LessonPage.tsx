@@ -1,4 +1,4 @@
-import { useO } from "@atom.io/react"
+import { useValue } from "@atom.io/react"
 
 import { chapters } from "./chapters.ts"
 import { DrawingLab } from "./DrawingLab.tsx"
@@ -72,7 +72,7 @@ export function LessonPage({ chapter }: { chapter: ChapterId }) {
 	const lesson = chapters[index]!
 	const next = chapters[index + 1]
 	const previous = chapters[index - 1]
-	const x = useO(drawingXAtom)
+	const x = useValue(drawingXAtom)
 
 	return (
 		<lesson-page className={css.class} data-chapter={chapter}>

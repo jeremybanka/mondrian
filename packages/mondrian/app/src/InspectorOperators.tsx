@@ -1,4 +1,4 @@
-import { useO } from "@atom.io/react"
+import { useValue } from "@atom.io/react"
 import type { PdfIndirectObject } from "mondrian.pdf"
 import type { PdfContentOperation } from "mondrian.pdf/inspect"
 import {
@@ -32,7 +32,7 @@ export function InspectorOperators({
 	pageProgram: InspectionPageProgram | null
 	page: number
 }) {
-	const instruction = useO(inspectorInstructionSelector)
+	const instruction = useValue(inspectorInstructionSelector)
 	const root = useRef<HTMLElement>(null)
 	const id = pdfObjectId(object.objectNumber, object.generation)
 	const result = useMemo<{

@@ -1,4 +1,4 @@
-import { useI, useO } from "@atom.io/react"
+import { useSetter, useValue } from "@atom.io/react"
 import type { PdfIndirectObject } from "mondrian.pdf"
 import type { PdfInspectedObject } from "mondrian.pdf/inspect"
 import {
@@ -55,9 +55,9 @@ export function InspectorObjectDetail({
 	pageProgram: InspectionPageProgram | null
 	page: number
 }) {
-	const instruction = useO(inspectorInstructionSelector)
-	const view = useO(inspectorDetailViewAtom),
-		setView = useI(inspectorDetailViewAtom)
+	const instruction = useValue(inspectorInstructionSelector)
+	const view = useValue(inspectorDetailViewAtom),
+		setView = useSetter(inspectorDetailViewAtom)
 	useEffect(() => {
 		setView(instruction ? "operators" : "fields")
 	}, [summary.id, instruction?.offset, instruction?.page, setView])

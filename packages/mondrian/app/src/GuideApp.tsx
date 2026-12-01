@@ -1,4 +1,4 @@
-import { useI, useO } from "@atom.io/react"
+import { useSetter, useValue } from "@atom.io/react"
 import { useEffect, useRef } from "react"
 
 import { chapters } from "./chapters.ts"
@@ -11,10 +11,10 @@ import { chapterSelector, connectRouter, pathnameAtom } from "./router.ts"
 import { menuOpenAtom } from "./state.ts"
 
 export function GuideApp() {
-	const chapter = useO(chapterSelector)
-	const inspecting = useO(pathnameAtom).split("?")[0] === "/inspect"
-	const menuOpen = useO(menuOpenAtom)
-	const setMenuOpen = useI(menuOpenAtom)
+	const chapter = useValue(chapterSelector)
+	const inspecting = useValue(pathnameAtom).split("?")[0] === "/inspect"
+	const menuOpen = useValue(menuOpenAtom)
+	const setMenuOpen = useSetter(menuOpenAtom)
 	const main = useRef<HTMLElement>(null)
 	const previous = useRef(chapter)
 	useEffect(connectRouter, [])

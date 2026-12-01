@@ -1,4 +1,4 @@
-import { useI, useO } from "@atom.io/react"
+import { useSetter, useValue } from "@atom.io/react"
 import { useEffect, useMemo, useState } from "react"
 
 import { inspectionHref, inspectionSearchText } from "./inspection-learning.ts"
@@ -23,19 +23,19 @@ export function InspectorResources({
 	session: InspectionSession
 	mode: "palette" | "bitmaps" | "inks" | "diagnostics"
 }) {
-	const capabilities = useO(inspectorCapabilitiesAtom)
-	const focused = useO(inspectorColorAtom),
-		setFocused = useI(inspectorColorAtom)
-	const page = useO(inspectorPageAtom)
-	const search = useO(inspectorSearchAtom).toLowerCase()
+	const capabilities = useValue(inspectorCapabilitiesAtom)
+	const focused = useValue(inspectorColorAtom),
+		setFocused = useSetter(inspectorColorAtom)
+	const page = useValue(inspectorPageAtom)
+	const search = useValue(inspectorSearchAtom).toLowerCase()
 	const [gray, setGray] = useState(false)
 	const [plates, setPlates] = useState<
 		readonly { name: string; colorSpace: string }[]
 	>([])
-	const plate = useO(inspectorInkAtom),
-		setPlate = useI(inspectorInkAtom)
-	const setTab = useI(inspectorTabAtom),
-		setPage = useI(inspectorPageAtom)
+	const plate = useValue(inspectorInkAtom),
+		setPlate = useSetter(inspectorInkAtom)
+	const setTab = useSetter(inspectorTabAtom),
+		setPage = useSetter(inspectorPageAtom)
 	const [message, setMessage] = useState("Loading available inks…")
 	useEffect(() => {
 		if (mode !== "inks") return

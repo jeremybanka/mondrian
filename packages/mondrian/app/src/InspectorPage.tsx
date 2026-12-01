@@ -1,4 +1,4 @@
-import { useI, useO } from "@atom.io/react"
+import { useSetter, useValue } from "@atom.io/react"
 import { pdfObjectId } from "mondrian.pdf/inspect"
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 
@@ -32,25 +32,25 @@ import { InspectorResources } from "./InspectorResources.tsx"
 import { pathnameAtom } from "./router.ts"
 
 export function InspectorPage() {
-	const session = useO(inspectionSessionAtom),
-		status = useO(inspectionStatusAtom),
-		error = useO(inspectionErrorAtom)
-	const tab = useO(inspectorTabAtom),
-		setTab = useI(inspectorTabAtom)
-	const search = useO(inspectorSearchAtom),
-		setSearch = useI(inspectorSearchAtom)
+	const session = useValue(inspectionSessionAtom),
+		status = useValue(inspectionStatusAtom),
+		error = useValue(inspectionErrorAtom)
+	const tab = useValue(inspectorTabAtom),
+		setTab = useSetter(inspectorTabAtom)
+	const search = useValue(inspectorSearchAtom),
+		setSearch = useSetter(inspectorSearchAtom)
 	const query = useDeferredValue(search)
 		.trim()
 		.replace(/\s+/gu, " ")
 		.toLowerCase()
-	const route = useO(pathnameAtom)
-	const selected = useO(inspectorObjectSelector)
-	const instruction = useO(inspectorInstructionSelector)
-	const capabilities = useO(inspectorCapabilitiesAtom)
-	const focused = useO(inspectorColorAtom),
-		setFocused = useI(inspectorColorAtom)
-	const page = useO(inspectorPageAtom),
-		setPage = useI(inspectorPageAtom)
+	const route = useValue(pathnameAtom)
+	const selected = useValue(inspectorObjectSelector)
+	const instruction = useValue(inspectorInstructionSelector)
+	const capabilities = useValue(inspectorCapabilitiesAtom)
+	const focused = useValue(inspectorColorAtom),
+		setFocused = useSetter(inspectorColorAtom)
+	const page = useValue(inspectorPageAtom),
+		setPage = useSetter(inspectorPageAtom)
 	const [password, setPassword] = useState(""),
 		[recover, setRecover] = useState(false)
 	const [top, setTop] = useState(0),

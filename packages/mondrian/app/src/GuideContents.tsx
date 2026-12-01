@@ -1,4 +1,4 @@
-import { useO } from "@atom.io/react"
+import { useValue } from "@atom.io/react"
 import { useEffect, useState } from "react"
 
 import { chapters } from "./chapters.ts"
@@ -6,7 +6,7 @@ import css from "./GuideContents.module.css"
 import { chapterHref, chapterSelector } from "./router.ts"
 
 export function GuideContents() {
-	const chapter = useO(chapterSelector)
+	const chapter = useValue(chapterSelector)
 	const index = chapters.findIndex((entry) => entry.id === chapter)
 	const current = chapters[index]
 	const [section, setSection] = useState("idea")

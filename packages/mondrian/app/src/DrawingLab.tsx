@@ -1,4 +1,4 @@
-import { useI, useO } from "@atom.io/react"
+import { useSetter, useValue } from "@atom.io/react"
 import { scaleLinear } from "@visx/scale"
 import { LinePath } from "@visx/shape"
 
@@ -20,10 +20,10 @@ const explanations = [
 ]
 
 export function DrawingLab() {
-	const x = useO(drawingXAtom)
-	const setX = useI(drawingXAtom)
-	const step = useO(drawingStepAtom)
-	const setStep = useI(drawingStepAtom)
+	const x = useValue(drawingXAtom)
+	const setX = useSetter(drawingXAtom)
+	const step = useValue(drawingStepAtom)
+	const setStep = useSetter(drawingStepAtom)
 	const sx = scaleLinear({ domain: [0, 300], range: [36, 286] })
 	const sy = scaleLinear({ domain: [0, 360], range: [324, 24] })
 	return (

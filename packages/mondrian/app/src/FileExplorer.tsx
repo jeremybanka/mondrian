@@ -1,4 +1,4 @@
-import { useI, useO } from "@atom.io/react"
+import { useSetter, useValue } from "@atom.io/react"
 import { scaleLinear } from "@visx/scale"
 import { Bar } from "@visx/shape"
 
@@ -7,9 +7,9 @@ import { fileSections } from "./specimen.ts"
 import { drawingXAtom, fileSectionAtom } from "./state.ts"
 
 export function FileExplorer() {
-	const x = useO(drawingXAtom)
-	const selected = useO(fileSectionAtom)
-	const select = useI(fileSectionAtom)
+	const x = useValue(drawingXAtom)
+	const selected = useValue(fileSectionAtom)
+	const select = useSetter(fileSectionAtom)
 	const sections = fileSections(x)
 	const section =
 		sections.find((entry) => entry.id === selected) ?? sections[1]!

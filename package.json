@@ -34,7 +34,7 @@
 		"@dprint/toml": "0.10.0",
 		"@types/node": "26.6.11",
 		"@vitest/coverage-v8": "catalog:",
-		"dprint": "0.66.0",
+		"dprint": "0.66.1",
 		"dprint-plugin-malva": "0.16.1",
 		"dprint-plugin-yaml": "0.6.0",
 		"knip": "6.49.0",

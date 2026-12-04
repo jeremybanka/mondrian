@@ -404,12 +404,10 @@ it.each([
 			independentInfo.get(PDFName.of("CreationDate")),
 		)
 		// pdf-lib does not decode PDF 2.0 UTF-8 dates, but can read their original bytes.
-		if (
-			!(
-				independentDate instanceof PDFString ||
-				independentDate instanceof PDFHexString
-			)
-		)
+		if (!(
+			independentDate instanceof PDFString ||
+			independentDate instanceof PDFHexString
+		))
 			throw new Error("Expected an independently readable date string")
 		expect([...independentDate.asBytes()]).toEqual([...Buffer.from(hex, "hex")])
 		const info = parsePdf(output).objects.find(

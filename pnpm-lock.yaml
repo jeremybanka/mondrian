@@ -231,8 +231,8 @@ importers:
         specifier: 0.66.2
         version: 0.66.2
       dprint-plugin-malva:
-        specifier: 0.16.1
-        version: 0.16.1
+        specifier: 0.16.2
+        version: 0.16.2
       dprint-plugin-yaml:
         specifier: 0.6.0
         version: 0.6.0
@@ -2753,8 +2753,8 @@ packages:
     resolution: {integrity: sha512-UGGGWfSauusaVJC+8fgV+NVvBXkCTmVv7sk6nojDZZvuOUNGUy0Zk4UpHQD6EDjS0jpBwcACvH4eofvyzBcRDw==}
     hasBin: true
 
-  dprint-plugin-malva@0.16.1:
-    resolution: {integrity: sha512-127dmuyhx/A19KBLEi6NPIPTHG6XGlmdItPkw1dFdQx+4KeXu9FQ0WYZ7VXTWm1v1AemgsraaTAQYm1j29sTAg==}
+  dprint-plugin-malva@0.16.2:
+    resolution: {integrity: sha512-Tj57NtSX0D1jgyScT/XZsd2nXgp7m4wYNo/wIkLrjmca+FnvKurNkDkO1sZThlYS94vcATHlR9sS+T4gN4nWPQ==}
 
   dprint-plugin-yaml@0.6.0:
     resolution: {integrity: sha512-jFCM6LxutTjfiSR7BtDhbZA2OvuqYY9xksULg0vdu0nZV1hiaupvRfJHGZSiQS9aLmqMNc+5WcHpOBSwxCK7qQ==}
@@ -6259,7 +6259,7 @@ snapshots:
     dependencies:
       minimatch: 3.1.5
 
-  dprint-plugin-malva@0.16.1: {}
+  dprint-plugin-malva@0.16.2: {}
 
   dprint-plugin-yaml@0.6.0: {}
 

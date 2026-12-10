@@ -38,15 +38,12 @@ minimumReleaseAgeExclude:
 verifyDepsBeforeRun: error
 
 peerDependencyRules:
-  allowAny:
-    - vitest
   allowedVersions:
     typescript: ^5.0.0 || ^6.0.0 || ^7.0.0
-    vitest: "*"
 catalog:
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
   vitest: 5.1.2
-  vite-plus: 1.9.0
+  vite-plus: 1.10.0
   "@vitest/coverage-v8": 5.1.2
 overrides:
   vite@*: "catalog:"

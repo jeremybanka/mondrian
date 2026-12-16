@@ -105,6 +105,8 @@ A quadratic alternate uses 16% of the full process-color change at 40% named ink
 
 The tester acknowledged the M114 warning, left the text and artwork unchanged and saved a separate preserving PDF. Entering text after reopen prompted again. The tester canceled and reported the same two visible lines. The resave has one private block, one 185 × 65 pt area frame, an 18 pt first baseline, 18 pt Arial with 24 pt leading, six runs, two Sea Glass styles, overprint on Over and a saved layout cache. Its public page paints 40%, 80% and 40% tints at the expected words. This provides file-level evidence for the styles. No post-reopen typing or reflow was verified. A preserving resave and the presence of a layout cache were insufficient to clear the warning on this setup.
 
+M131–M133 were specimen-assisted diagnostics based on M114. M131 added the resave’s composition record, M132 added the T93 font-version entry to that record, and M133 added a story reference. All three validated and matched M114’s public render at 144 dpi. On Illustrator 31.0.1 for macOS each opened without an opening warning, then showed the same different-version warning on first text entry. The tester canceled each prompt. The lines visibly ended in Deep and Glass both before and after cancellation. There were no edits or saves. None of these diagnostic records ships in the exporter. The cause of the area-text warning remains open.
+
 ## Opening view and coordinates
 
 Illustrator 31.0.1 on macOS showed two independent effects on the same 612 × 672 pt Coastal Garden page. Changing the private creator line corrected the Transform coordinates. Adding an explicit view centered the page. The public PDF creator stayed Mondrian throughout.

@@ -529,6 +529,8 @@ it("writes exact binary sample planes with transformed image matrices from build
 	}
 })
 
+// Both paths serialize and validate the 3.46 MB CRPC6 profile. Allow for
+// instrumented runners as in the other full-profile print tests.
 it("retains CMYK image channels and a matching document output profile", async () => {
 	const profile = readFileSync(
 		new URL(
@@ -561,7 +563,7 @@ it("retains CMYK image channels and a matching document output profile", async (
 			"XI\r\n" + Buffer.from(data).toString("latin1") + "%%EndData",
 		)
 	}
-})
+}, 30_000)
 
 it("keeps unpainted masks after the art in the native clipping group", async () => {
 	const { clippedProof } =

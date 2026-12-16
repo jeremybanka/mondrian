@@ -3,6 +3,7 @@ import type {
 	ArtworkDocument,
 	ArtworkItem,
 	ArtworkAnchor,
+	ArtworkContour,
 	ArtworkPoint,
 } from "./artwork.ts"
 import { formatPdfNumber as num } from "../syntax.ts"
@@ -145,30 +146,83 @@ function shape(
 		...identity(uid),
 	)
 }
-function layers(art: ArtworkDocument, frames: TextFrame[]) {
+// Place artboards on one canvas in page-tree order. Local (0,0) is
+// bottom left. Art coordinates use the top left of the layout as (0,0).
+function layout(art: ArtworkDocument) {
+	let x = 0,
+		y = 0,
+		width = 0,
+		height = 0
+	const boards = art.artboards.map((board) => {
+		if (x + board.width > 16382) {
+			x = 0
+			y = height + 36
+		}
+		const box = { ...board, x, y }
+		width = Math.max(width, x + board.width)
+		height = Math.max(height, y + board.height)
+		x += board.width + 36
+		return box
+	})
+	if (width > 16382 || height > 16382)
+		throw new RangeError("Artboards exceed the Illustrator canvas")
+	return { boards, width, height }
+}
+type Layout = ReturnType<typeof layout>
+function layers(art: ArtworkDocument, frames: TextFrame[], canvas: Layout) {
 	const identifier = identifiers()
-	const h = art.artboards[0]!.height
+	const h = canvas.height
 	const colors = ["79 128 255", "255 79 79", "79 180 80", "190 100 220"]
-	function draw(it: ArtworkItem, serial: string): string {
+	function draw(
+		it: ArtworkItem,
+		serial: string,
+		board: Layout["boards"][number],
+	): string {
+		const shift = ([x, y]: ArtworkPoint): ArtworkPoint => [
+			x + board.x,
+			y + (h - board.height - board.y),
+		]
+		const contour = (part: ArtworkContour) => ({
+			closed: part.closed,
+			points: part.points.map((p) => ({
+				at: shift(p.at),
+				...(p.incoming ? { incoming: shift(p.incoming) } : {}),
+				...(p.outgoing ? { outgoing: shift(p.outgoing) } : {}),
+			})),
+		})
 		const uid = identifier(it.name ?? "Item " + serial)
 		if (it.kind === "group") {
 			const children = it.items
-				.map((child, i) => draw(child, serial + " " + (i + 1)))
+				.map((child, i) => draw(child, serial + " " + (i + 1), board))
 				.join("")
 			return lines("u") + children + lines("U", ...identity(uid), "9 () XW")
 		}
 		if (it.kind === "areaText" || it.kind === "pointText") {
 			const index = frames.length
-			frames.push(it)
-			return textFrame(it, index, h, uid)
+			const frame = { ...it, at: shift(it.at) }
+			frames.push(frame)
+			return textFrame(frame, index, h, uid)
 		}
-		return shape(it, h, uid)
+		if (art.artboards.length === 1) return shape(it, h, uid)
+		return shape(
+			it.kind === "rectangle"
+				? { ...it, at: shift(it.at) }
+				: {
+						...it,
+						...contour(it),
+						...(it.subpaths ? { subpaths: it.subpaths.map(contour) } : {}),
+					},
+			h,
+			uid,
+		)
 	}
 	return art.layers
 		.map((layer, i) => {
 			const uid = identifier(layer.name)
 			const body = layer.items
-				.map((it, j) => draw(it, i + 1 + " " + (j + 1)))
+				.map((it, j) =>
+					draw(it, i + 1 + " " + (j + 1), canvas.boards[it.artboard ?? 0]!),
+				)
 				.join("")
 			return (
 				lines(
@@ -195,8 +249,7 @@ function layers(art: ArtworkDocument, frames: TextFrame[]) {
 }
 // Illustrator stores the artboard array in the Recorded dictionary. LastArtboardID
 // belongs to a second, non-recorded dictionary.
-function boardData(art: ArtworkDocument) {
-	const { name, width: w, height: h } = art.artboards[0]!
+function boardData(canvas: Layout) {
 	return lines(
 		"%AI9_BeginDocumentData",
 		"%_/Document :",
@@ -205,42 +258,49 @@ function boardData(art: ArtworkDocument) {
 		"%_16383 /Int (AIDocumentCanvasSize) ,",
 		"%_1 /Bool (AI11 Preserve Text Editability) ,",
 		"%_/Array :",
-		"%_/Dictionary :",
-		"%_/FillStyle : " + appearance[0],
-		"%_" + appearance[1],
-		"%_0 XR",
-		"%_0 0 Xd",
-		"%_/Def ; ",
-		"%_ (EachArtboardColor) ,",
-		"%_1 /Bool (IsArtboardSelected) ,",
-		"%_0 /Bool (IsArtboardLocked) ,",
-		"%_0 /Bool (IsArtboardDefaultName) ,",
-		"%_1 /Real (PAR) ,",
-		"%_" + num(w) + " -" + num(h) + " /RealPointRelToROrigin",
-		"%_ (PositionPoint2) ,",
-		"%_0 0 /RealPointRelToROrigin",
-		"%_ (PositionPoint1) ,",
-		"%_(" + uuid(JSON.stringify([name, w, h])) + ") /String (ArtboardUUID) ,",
-		"%_" + num(8191 - w / 2) + " " + num(8191 - h / 2) + " /RealPoint",
-		"%_ (RulerOrigin) ,",
-		"%_0 /Int (DisplayMark) ,",
-		"%_" + literal(name) + " /UnicodeString (Name) ,",
-		"%_; ,",
+		...canvas.boards.flatMap(({ name, width: w, height: h, x, y }, i) => [
+			"%_/Dictionary :",
+			"%_/FillStyle : " + appearance[0],
+			"%_" + appearance[1],
+			"%_0 XR",
+			"%_0 0 Xd",
+			"%_/Def ; ",
+			"%_ (EachArtboardColor) ,",
+			"%_" + Number(i === 0) + " /Bool (IsArtboardSelected) ,",
+			"%_0 /Bool (IsArtboardLocked) ,",
+			"%_0 /Bool (IsArtboardDefaultName) ,",
+			"%_1 /Real (PAR) ,",
+			"%_" + num(x + w) + " -" + num(y + h) + " /RealPointRelToROrigin",
+			"%_ (PositionPoint2) ,",
+			"%_" + num(x) + " " + num(-y) + " /RealPointRelToROrigin",
+			"%_ (PositionPoint1) ,",
+			"%_(" +
+				uuid(JSON.stringify(i ? [name, w, h, i] : [name, w, h])) +
+				") /String (ArtboardUUID) ,",
+			"%_" +
+				num(8191 - canvas.width / 2 + x) +
+				" " +
+				num(8191 - canvas.height / 2 + y) +
+				" /RealPoint",
+			"%_ (RulerOrigin) ,",
+			"%_0 /Int (DisplayMark) ,",
+			"%_" + literal(name) + " /UnicodeString (Name) ,",
+			"%_; ,",
+		]),
 		"%_; (ArtboardArray) ,",
 		"%_0 /Int (CropAreaActive) ,",
 		"%_; /Recorded ,",
 		"%_/Dictionary : /NotRecorded ,",
-		"%_1 /Int (LastArtboardID) ,",
+		"%_" + canvas.boards.length + " /Int (LastArtboardID) ,",
 		"%_; /NotRecorded ,",
 		"%_;",
 		"%AI9_EndDocumentData",
 	)
 }
 export function nativeArtwork(art: ArtworkDocument, modified: Date) {
-	if (art.artboards.length !== 1)
-		throw new TypeError("Editable Illustrator PDFs support one artboard")
+	const canvas = layout(art)
 	const frames: TextFrame[] = []
-	const body = layers(art, frames)
+	const body = layers(art, frames, canvas)
 	const date = modified.toISOString()
 	const created =
 		date.slice(5, 7) +
@@ -250,7 +310,8 @@ export function nativeArtwork(art: ArtworkDocument, modified: Date) {
 		date.slice(2, 4) +
 		" " +
 		date.slice(11, 16)
-	const { name, width: w, height: h } = art.artboards[0]!
+	const { name } = art.artboards[0]!
+	const { width: w, height: h } = canvas
 	const header = [
 		"%!PS-Adobe-3.0 ",
 		"%%Creator: Mondrian",
@@ -297,7 +358,7 @@ export function nativeArtwork(art: ArtworkDocument, modified: Date) {
 	const native =
 		lines(...header) +
 		lines("%%BeginProlog", "%%EndProlog", "%%BeginSetup") +
-		boardData(art) +
+		boardData(canvas) +
 		(frames.length ? textDocument(frames, w, h) : "") +
 		lines("%%EndSetup") +
 		body +

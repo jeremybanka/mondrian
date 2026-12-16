@@ -15,6 +15,8 @@ Run `node packages/mondrian/examples/illustrator-coverage.ts output` after build
 - M88 combines bold and italic type in one title, two hard paragraphs in one frame, spaced text with a raised digit, an outlined label and a rotated label. Widen the frame and check the hard return remains.
 - M89 regenerates Coastal Garden with the explicit baseline rule. Check paragraph placement and reflow. The previous M67 byte digest was `9d47e9401013cde40ccd5964536734705005f370b59cc7006e83b43cb0115197`. The M67 and M84 results below refer to the earlier exports. They do not establish desktop behavior for regenerated text records.
 
+- M90 uses two top-aligned artboards with a shared Art layer. Check that the red rectangle and West label appear on Page 1, the blue rectangle and East label on Page 2. Each mark should move independently. This tests the shared page dictionary arrangement inferred from PDF-compatible AI files.
+
 The encoding references include [VectorCraft’s editing writer](https://github.com/storytold/vectorcraft/tree/3c87c3f789284dc3651c52eb8b3dd02344dc7c86/crates/eps/src/ai_editing) and [PROOF’s native record experiments](https://github.com/vurglepuddle/PROOF/blob/vector-workspace/doc/PROOF-ai-native-records.md). Neither project is a runtime dependency.
 
 ## Verify a Mondrian PDF in Illustrator

@@ -357,3 +357,34 @@ it("refuses inexact tracking and singular text transforms", async () => {
 		await expect(withIllustratorEditing(pdf)).rejects.toThrow(reason)
 	}
 })
+
+it("shares one native piece across page-tree leaves and offsets paths and stories together", async () => {
+	const { boardsProof } = await import("../../examples/illustrator-coverage.ts")
+	const builder = boardsProof()
+	const source = parsePdf(builder.serialize())
+	for (const pdf of [
+		await withIllustratorEditing(builder),
+		await withIllustratorEditing(source),
+		compileIllustratorPdf(artworkFromPdf(builder)),
+	]) {
+		const pages = pdf.objects
+			.map((o) => o.value as PdfDictionary)
+			.filter((d) => (d?.entries?.Type as { value?: string })?.value === "Page")
+		expect(pages).toHaveLength(2)
+		const refs = pages.map(
+			(d) => (d.entries.PieceInfo as PdfDictionary).entries.Illustrator,
+		)
+		expect(refs[0]).toEqual(refs[1])
+		const { native } = extract(serializePdf(pdf))
+		expect(native).toContain("276 0 /RealPointRelToROrigin")
+		expect(native).toContain("456 -120 /RealPointRelToROrigin")
+		expect(native).toContain("316 -30 m")
+		expect(engine(native)).toContain("/0 [ 8249.0 8215.0 ]")
+		expect(native.match(/%AI5_BeginLayer/gu)).toHaveLength(1)
+		expect(native.match(/\/StoryIndex/gu)).toHaveLength(2)
+		await expect(withIllustratorEditing(pdf)).rejects.toThrow(
+			/already contains/u,
+		)
+	}
+	expect(serializePdf(source)).toEqual(builder.serialize())
+})

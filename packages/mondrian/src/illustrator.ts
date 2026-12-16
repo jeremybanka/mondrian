@@ -14,7 +14,7 @@ import {
 } from "./illustrator/editing.ts"
 export * from "./illustrator/public.ts"
 
-/** Add native Illustrator editing to a supported single-page PDF, preserving its public page.
+/** Add native Illustrator editing to a supported PDF, preserving its public pages.
  * Pass a live builder to retain authored item names and text frames.
  * Rejects unsupported content and existing Illustrator data.
  */

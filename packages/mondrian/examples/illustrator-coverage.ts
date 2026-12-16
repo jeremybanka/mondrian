@@ -146,8 +146,54 @@ export function typeProof() {
 	return pdf
 }
 
+export function boardsProof() {
+	const pdf = createPdfDocument()
+	const font = pdf.standardFont("Helvetica")
+	const page = (
+		w: number,
+		h: number,
+		label: string,
+		fill: ReturnType<typeof rgb>,
+	) =>
+		pdf.page({
+			mediaBox: rectangle(0, 0, w, h),
+			layers: [
+				{
+					name: "Art",
+					content: [
+						pdf.rectangle({
+							name: "Mark",
+							at: [10, h - 30],
+							width: 30,
+							height: 20,
+							fill,
+						}),
+						pdf.text({
+							name: "Label",
+							at: [10, 16],
+							text: label,
+							size: 14,
+							font,
+							fill,
+						}),
+					],
+				},
+			],
+		})
+	pdf.setPages(
+		pdf.pages(
+			page(240, 160, "West", rgb(1, 0, 0)),
+			pdf.pages(page(180, 120, "East", rgb(0, 0, 1))),
+		),
+	)
+	return pdf
+}
 if (import.meta.main) {
 	const dir = process.argv[2] ?? "."
+	await writeFile(
+		join(dir, "M90-boards.pdf"),
+		serializePdf(await withIllustratorEditing(boardsProof())),
+	)
 	await writeFile(
 		join(dir, "M89-baseline.pdf"),
 		serializePdf(compileIllustratorPdf(editableCoastalGarden)),

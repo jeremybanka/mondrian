@@ -203,7 +203,7 @@ it("fails before returning partial artwork or changing unsupported input", async
 	const { pdf } = layeredDocument()
 	const box = pdf.graphics((g) => g.rectangle(25, 25, 20, 20).fill())
 	pdf.setPages(pdf.page({ mediaBox }), pdf.page({ mediaBox }))
-	await expect(withIllustratorEditing(pdf)).rejects.toThrow(/one page/u)
+	expect(validatePdf(await withIllustratorEditing(pdf))).toEqual([])
 	pdf.setPages(
 		pdf.page({
 			mediaBox,

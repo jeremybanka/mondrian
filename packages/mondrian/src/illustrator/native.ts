@@ -96,27 +96,30 @@ export function assembleIllustratorPdf(
 ): PdfDocument {
 	const { pdf, timestamp, title, native } = plan
 	const { objects, piece, add } = appendIllustratorPiece(pdf, plan, frame)
-	const pageIndex = objects.findIndex(
-		({ value }) =>
-			value != null &&
-			typeof value === "object" &&
-			value.kind === "dictionary" &&
-			isPage(value),
-	)
-	const page = objects[pageIndex]!
-	const entries = (page.value as PdfDictionary).entries
-	objects[pageIndex] = indirectObject(
-		page.objectNumber,
-		dictionary({
-			...entries,
-			ArtBox: entries.MediaBox,
-			BleedBox: entries.MediaBox,
-			CropBox: entries.MediaBox,
-			TrimBox: entries.MediaBox,
-			LastModified: timestamp,
-			PieceInfo: dictionary({ Illustrator: piece }),
-		}),
-	)
+	// This graph was just compiled from artwork. Every page belongs to it.
+	for (const [index, page] of pdf.objects.entries()) {
+		const value = page.value
+		if (
+			!value ||
+			typeof value !== "object" ||
+			value.kind !== "dictionary" ||
+			!isPage(value)
+		)
+			continue
+		const entries = value.entries
+		objects[index] = indirectObject(
+			page.objectNumber,
+			dictionary({
+				...entries,
+				ArtBox: entries.MediaBox,
+				BleedBox: entries.MediaBox,
+				CropBox: entries.MediaBox,
+				TrimBox: entries.MediaBox,
+				LastModified: timestamp,
+				PieceInfo: dictionary({ Illustrator: piece }),
+			}),
+		)
+	}
 	const info = add(
 		dictionary({
 			Title: asciiTextString(title),

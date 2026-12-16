@@ -10,6 +10,8 @@ import {
 	type PdfDocument,
 	type PdfIndirectValue,
 	type PdfReference,
+	type PdfDictionary,
+	type PdfValue,
 } from "../objects.ts"
 import { inheritOptionalContentGroups } from "../optional-content.ts"
 import { isKind } from "../parser/syntax.ts"
@@ -51,10 +53,21 @@ function editingTarget(pdf: PdfDocument) {
 		dictionaryValue(requireDictionary(existing), "Illustrator") !== undefined
 	)
 		throw new TypeError("Document already contains Illustrator data")
-	let ref = dictionaryValue(catalog, "Pages")
-	for (;;) {
+	const pages: {
+		page: PdfDictionary
+		pageRef: PdfReference
+		pieces: PdfDictionary
+		pieceRef: PdfReference | undefined
+	}[] = []
+	const visited = new Set<number>()
+	let counts: Map<number, number> | undefined
+	function visit(ref: PdfValue | undefined, depth: number) {
+		if (depth > 256) throw new RangeError("Page tree is too deep")
 		if (!isKind(ref, "reference"))
 			throw new TypeError("Expected an indirect page")
+		if (visited.has(ref.objectNumber))
+			throw new TypeError("Repeated page tree entry")
+		visited.add(ref.objectNumber)
 		const node = requireDictionary(resolve(ref))
 		if (pdfValueName(resolve(dictionaryValue(node, "Type"))) === "Page") {
 			if (dictionaryValue(node, "Group"))
@@ -68,26 +81,34 @@ function editingTarget(pdf: PdfDocument) {
 				throw new TypeError("Page already contains Illustrator data")
 			if (isKind(entry, "reference")) {
 				// Patching a shared piece dictionary would attach artwork to another owner.
-				const refs: PdfReference[] = []
-				for (const object of pdf.objects)
-					collectReferences(object.value, refs, new Set())
-				if (
-					refs.filter((r) => r.objectNumber === entry.objectNumber).length !== 1
-				)
+				if (!counts) {
+					counts = new Map()
+					for (const object of pdf.objects) {
+						const refs: PdfReference[] = []
+						collectReferences(object.value, refs, new Set())
+						for (const r of refs)
+							counts.set(r.objectNumber, (counts.get(r.objectNumber) ?? 0) + 1)
+					}
+				}
+				if (counts.get(entry.objectNumber) !== 1)
 					throw new TypeError("Unsupported shared PieceInfo dictionary")
 			}
-			return {
+			pages.push({
 				page: node,
 				pageRef: ref,
 				pieces,
 				pieceRef: isKind(entry, "reference") ? entry : undefined,
-			}
+			})
+			return
 		}
 		const kids = resolve(dictionaryValue(node, "Kids"))
-		if (!isKind(kids, "array") || kids.items.length !== 1)
-			throw new TypeError("Illustrator editing requires exactly one page")
-		ref = kids.items[0]
+		if (!isKind(kids, "array"))
+			throw new TypeError("Expected page tree children")
+		for (const kid of kids.items) visit(kid, depth + 1)
 	}
+	visit(dictionaryValue(catalog, "Pages"), 0)
+	if (!pages.length) throw new TypeError("Illustrator editing requires pages")
+	return pages
 }
 
 export async function addIllustratorEditing(
@@ -96,7 +117,7 @@ export async function addIllustratorEditing(
 	compress: (data: Uint8Array) => Uint8Array | Promise<Uint8Array>,
 ): Promise<PdfDocument> {
 	const pdf = "compile" in source ? source.compile() : source
-	const { page, pageRef, pieces, pieceRef } = editingTarget(pdf)
+	const pages = editingTarget(pdf)
 	const artwork = readArtwork(
 		source,
 		{
@@ -118,19 +139,22 @@ export async function addIllustratorEditing(
 		plan,
 		await compress(plan.native),
 	)
+	const indices = new Map(objects.map((object, i) => [object.objectNumber, i]))
 	function patch(ref: PdfReference, value: PdfIndirectValue) {
-		const index = objects.findIndex((o) => o.objectNumber === ref.objectNumber)
+		const index = indices.get(ref.objectNumber)!
 		objects[index] = indirectObject(ref.objectNumber, value, ref.generation)
 	}
-	const updated = replaceEntries(pieces, { Illustrator: piece })
-	if (pieceRef) patch(pieceRef, updated)
-	patch(
-		pageRef,
-		replaceEntries(page, {
-			LastModified: plan.timestamp,
-			PieceInfo: pieceRef ?? updated,
-		}),
-	)
+	for (const { page, pageRef, pieces, pieceRef } of pages) {
+		const updated = replaceEntries(pieces, { Illustrator: piece })
+		if (pieceRef) patch(pieceRef, updated)
+		patch(
+			pageRef,
+			replaceEntries(page, {
+				LastModified: plan.timestamp,
+				PieceInfo: pieceRef ?? updated,
+			}),
+		)
+	}
 	const result = { ...pdf, objects }
 	inheritOptionalContentGroups(pdf, result)
 	throwForPdfErrors(validatePdf(result))

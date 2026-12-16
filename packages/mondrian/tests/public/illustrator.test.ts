@@ -249,7 +249,7 @@ it("rejects unsupported editable artwork instead of silently flattening it", () 
 	).toThrow(/printable ASCII/u)
 	expect(() =>
 		compileIllustratorPdf({ ...single(), artboards: [board, board] }),
-	).toThrow(/one artboard/u)
+	).not.toThrow()
 	expect(() =>
 		compileIllustratorPdf(single({ ...frame, flow: "fixed" })),
 	).not.toThrow()

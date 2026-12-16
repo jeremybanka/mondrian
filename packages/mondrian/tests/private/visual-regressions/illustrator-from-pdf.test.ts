@@ -94,3 +94,11 @@ it("keeps the public type specimen with mixed runs, two paragraphs and rotated t
 		serializePdf(await withIllustratorEditing(pdf)),
 	).toMatchPdfArtifact("illustrator-type", visualArtifactOptions)
 })
+
+it("keeps each page in its own local coordinates", async () => {
+	const { boardsProof } =
+		await import("../../../examples/illustrator-coverage.ts")
+	await expect(
+		serializePdf(await withIllustratorEditing(boardsProof())),
+	).toMatchPdfArtifact("illustrator-boards", visualArtifactOptions)
+})

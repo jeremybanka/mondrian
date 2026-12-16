@@ -1,8 +1,14 @@
 # Editable Illustrator PDF verification
 
-`compileIllustratorPdf` generates a standard layered PDF page and a separate Illustrator document in the page’s `PieceInfo`. Both come from the same artwork. The package needs no Illustrator installation or specimen to generate them. A PDF viewer exercises the public page. Illustrator can instead open the private artwork and compose its text.
+`compileIllustratorPdfAsync` (browsers and Node.js) or `compileIllustratorPdf` (synchronous Node.js) generates a standard layered PDF page and a separate Illustrator document in the page’s `PieceInfo`. Both come from the same artwork. The package needs no Illustrator installation or specimen to generate them. A PDF viewer exercises the public page. Illustrator can instead open the private artwork and compose its text.
 
 **The desktop evidence covers Illustrator 31.0.1 on macOS.** The tester opened the generated Coastal Garden PDF directly, edited it and saved separate PDF and AI copies. Both branches remained editable through three generations. An independent inspection of 15 Illustrator-saved files checked their public pages and private data. Only the desktop tests establish interactive behavior.
+
+## Browser verification
+
+A production Vite build in headless Chromium 156 on Linux generated Coastal Garden through `compileIllustratorPdfAsync`. The resulting 10,311-byte file matched the desktop-tested M67 PDF byte for byte (SHA-256 `9d47e9401013cde40ccd5964536734705005f370b59cc7006e83b43cb0115197`). Parsing and validation succeeded. Concurrent and repeated exports matched. The browser fetched one additional JavaScript chunk containing WebAssembly on the first valid editable export. The builder, parsed PDF bridge, standard PDF, JSX and a rejected invalid export ran before that fetch.
+
+The browser encoder uses Zstandard level 3 with the same frame layout as the Node writer. The tests also decode a multi-block browser export using Node and compare its native data. Different encoder versions may produce different compressed bytes. The Chromium result establishes byte equality for M67 only. The desktop reports below refer to the original files. Other browsers and a separate desktop round trip from the browser remain unverified.
 
 ## Reproduce the main check
 

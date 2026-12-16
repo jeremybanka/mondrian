@@ -1,3 +1,4 @@
+import { compileIllustratorPdfAsync } from "../../src/illustrator-browser.ts"
 import { compoundProof } from "../../examples/illustrator-from-pdf.ts"
 import { zstdDecompressSync } from "node:zlib"
 import { expect, it } from "vite-plus/test"
@@ -120,7 +121,7 @@ it("keeps the artboard, ordered native layer names and distinct live stories in 
 	expect(text).toContain("/1 57.0 /4 false /5 68.4 ")
 	expect(text).toContain("/1 12.0 /4 false /5 14.4 ")
 })
-it("partitions large payloads by compressed bytes and preserves the final native command", () => {
+it("partitions large payloads by compressed bytes and preserves the final native command", async () => {
 	let state = 117
 	const next = () =>
 		((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) % 1000000) / 10000
@@ -147,6 +148,9 @@ it("partitions large payloads by compressed bytes and preserves the final native
 	expect(native.endsWith("%%EOF\r")).toBe(true)
 	expect(native).not.toContain("AI11TextDocument")
 	expect(native).toContain("12000 As")
+	const browser = extract(serializePdf(await compileIllustratorPdfAsync(art)))
+	expect(browser.blocks.length).toBeGreaterThan(1)
+	expect(browser.native).toBe(native)
 })
 
 it("writes point origins, short leading values and escaped live text without a layout cache", () => {

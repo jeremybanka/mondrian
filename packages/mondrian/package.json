@@ -11,8 +11,12 @@
 	"type": "module",
 	"exports": {
 		"./illustrator": {
-			"import": "./dist/illustrator.mjs",
-			"types": "./dist/illustrator.d.mts"
+			"node": {
+				"types": "./dist/illustrator.d.mts",
+				"import": "./dist/illustrator.mjs"
+			},
+			"types": "./dist/illustrator-browser.d.mts",
+			"import": "./dist/illustrator-browser.mjs"
 		},
 		"./inspect": {
 			"import": "./dist/inspect.mjs",
@@ -62,6 +66,7 @@
 	},
 	"dependencies": {
 		"@embedpdf/pdfium": "2.15.1",
+		"@hpcc-js/wasm-zstd": "1.19.1",
 		"@napi-rs/canvas": "1.2.1",
 		"@noble/ciphers": "2.5.0",
 		"@noble/hashes": "2.5.0",

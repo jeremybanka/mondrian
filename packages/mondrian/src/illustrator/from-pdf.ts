@@ -228,7 +228,15 @@ export function artworkFromPdf(
 				throw new TypeError("Invalid page content stream")
 			return decodeStructureStream(s, resolve, 0, budget)
 		})
-		const bytes = Buffer.concat(parts.flatMap((p) => [p, Buffer.from("\n")]))
+		const bytes = new Uint8Array(
+			parts.reduce((length, part) => length + part.length + 1, 0),
+		)
+		let offset = 0
+		for (const part of parts) {
+			bytes.set(part, offset)
+			offset += part.length
+			bytes[offset++] = 10
+		}
 		const ops = inspectPdfContent(bytes, remaining)
 		remaining -= ops.length
 		return ops

@@ -207,7 +207,30 @@ await writeFile("garden-editable.pdf", serializePdf(editable))
 
 - Run `garden.jsx` with **File → Scripts → Other Script…** in Illustrator to create an unsaved RGB document. The script supports the full artwork model, including groups, point text and multiple artboards.
 - `garden.pdf` uses standard PDF optional content groups and contains no private Illustrator data. Illustrator may split lines or flatten layers on import.
-- `garden-editable.pdf` contains a standard layered page and a separately generated Illustrator document in the page’s `PieceInfo`. Generation needs Node.js with `node:zlib` Zstandard compression. It needs no Illustrator installation, template or saved specimen. Regenerate both representations from the artwork after edits. Changing the compiled PDF page alone leaves the Illustrator artwork out of sync.
+- `garden-editable.pdf` contains a standard layered page and a separately generated Illustrator document in the page’s `PieceInfo`. Generation works in browsers and Node.js without an Illustrator installation, template or saved specimen. Regenerate both representations from the artwork after edits. Changing the compiled PDF page alone leaves the Illustrator artwork out of sync.
+
+### Export an editable PDF in a browser
+
+Use `compileIllustratorPdfAsync` for code that runs in both browsers and Node.js. You can pass the artwork above or use `artworkFromPdf(pdf)` with a live builder.
+
+```ts
+import { serializePdf } from "mondrian.pdf"
+import {
+	compileIllustratorPdfAsync,
+	type ArtworkDocument,
+} from "mondrian.pdf/illustrator"
+
+async function editablePdf(artwork: ArtworkDocument) {
+	const document = await compileIllustratorPdfAsync(artwork)
+	return new Blob([new Uint8Array(serializePdf(document))], {
+		type: "application/pdf",
+	})
+}
+```
+
+In a browser, the first valid editable export dynamically imports the Zstandard encoder and initializes WebAssembly. Subsequent calls reuse the encoder. The module includes its WASM bytes. Use a bundler with code splitting and deploy the lazy chunk alongside the application. No Node polyfills, separate WASM asset or compression service are needed. If loading or initializing the encoder fails, the promise rejects.
+
+The main PDF library, the artwork bridge, JSX generation and standard PDF export do not load this encoder. On Node.js both `compileIllustratorPdfAsync` and the Node-only synchronous `compileIllustratorPdf` use native `node:zlib` Zstandard compression.
 
 ### Convert a Mondrian PDF to artwork
 

@@ -1,3 +1,4 @@
+import { build } from "vite"
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
@@ -25,6 +26,8 @@ try {
 		["add", "--prefer-offline", "--ignore-scripts", archive],
 		{ cwd: consumer },
 	)
+	await checkBrowserBundle(consumer, false)
+	await checkBrowserBundle(consumer, true)
 	const installed = join(consumer, "node_modules", "mondrian.pdf")
 	const manifest = JSON.parse(
 		await readFile(join(installed, "package.json"), "utf8"),
@@ -115,7 +118,7 @@ try {
 import assert from "node:assert/strict"
 import { createPdfDocument, parsePdf, rectangle } from "mondrian.pdf"
 import { inspectPdf } from "mondrian.pdf/inspect"
-import { artworkFromPdf, compileArtworkPdf, compileIllustratorPdf, serializeIllustratorScript } from "mondrian.pdf/illustrator"
+import { artworkFromPdf, compileArtworkPdf, compileIllustratorPdf, compileIllustratorPdfAsync, serializeIllustratorScript } from "mondrian.pdf/illustrator"
 const artwork = {
   artboards: [{ name: "Proof", width: 100, height: 100 }],
   layers: [{ name: "Paper", items: [] }],
@@ -123,6 +126,7 @@ const artwork = {
 assert.ok(serializeIllustratorScript(artwork).startsWith("#target illustrator"))
 assert.equal(inspectPdf(compileArtworkPdf(artwork)).pages.length, 1)
 assert.equal(inspectPdf(compileIllustratorPdf(artwork)).pages.length, 1)
+assert.deepEqual(await compileIllustratorPdfAsync(artwork), compileIllustratorPdf(artwork))
 const pdf = createPdfDocument()
 const mark = pdf.graphics(g => g.rectangle(10, 10, 80, 80).fill())
 pdf.setPages(pdf.page({
@@ -160,7 +164,7 @@ assert.equal((await fetch(new URL("api/inspect/" + id, process.argv[2]), { metho
 		)
 		await execFileAsync(process.execPath, [proof, url], { cwd: consumer })
 		process.stdout.write(
-			"Installed-package check passed: mondrian bin, bundled assets, direct routes, inspector API, and page rendering.\n",
+			"Installed-package check passed: browser bundles, lazy WASM, mondrian bin, bundled assets, direct routes, inspector API, and page rendering.\n",
 		)
 	} finally {
 		child.kill("SIGTERM")
@@ -168,4 +172,41 @@ assert.equal((await fetch(new URL("api/inspect/" + id, process.argv[2]), { metho
 	}
 } finally {
 	await rm(consumer, { recursive: true, force: true })
+}
+
+// Use the installed export conditions and production tree shaking. This
+// catches Node imports in browser code as well as accidental eager WASM.
+async function checkBrowserBundle(consumer: string, editable: boolean) {
+	const input = join(consumer, "web-consumer.ts")
+	await writeFile(
+		input,
+		`
+ import { createPdfDocument } from "mondrian.pdf"
+ import { artworkFromPdf, compileArtworkPdf, serializeIllustratorScript ${editable ? ", compileIllustratorPdfAsync" : ""} } from "mondrian.pdf/illustrator"
+ Object.assign(globalThis, { createPdfDocument, artworkFromPdf, compileArtworkPdf, serializeIllustratorScript ${editable ? ", compileIllustratorPdfAsync" : ""} })
+ `,
+	)
+	const result = await build({
+		root: consumer,
+		configFile: false,
+		logLevel: "silent",
+		build: { write: false, minify: false, rolldownOptions: { input } },
+	})
+	assert(!Array.isArray(result) && "output" in result)
+	const chunks = result.output.filter((chunk) => chunk.type === "chunk")
+	for (const chunk of chunks) {
+		assert.doesNotMatch(
+			chunk.code,
+			/\bBuffer\.|__vite-browser-external|node:(?:crypto|zlib)/u,
+		)
+	}
+	const codecs = chunks.filter((chunk) =>
+		chunk.moduleIds.some((id) => id.includes("@hpcc-js/wasm-zstd")),
+	)
+	assert.equal(codecs.length, editable ? 1 : 0)
+	if (editable) {
+		const codec = codecs[0]!
+		assert(codec.isDynamicEntry)
+		assert(!chunks.some((chunk) => chunk.imports.includes(codec.fileName)))
+	}
 }

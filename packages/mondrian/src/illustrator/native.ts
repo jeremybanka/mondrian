@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-import { createHash } from "node:crypto"
-import * as zlib from "node:zlib"
+import { sha256 } from "@noble/hashes/sha2.js"
+import { concatBytes } from "@noble/hashes/utils.js"
 import {
+	ascii,
 	asciiTextString,
 	dateString,
 	dictionary,
@@ -26,28 +27,34 @@ export interface IllustratorPdfOptions {
 
 const blockSize = 65536
 
-/** Experimental Illustrator 31 editable PDF. The normal PDF page remains independently renderable. */
-export function compileIllustratorPdf(
+// Validate and snapshot both representations before any asynchronous load.
+export function prepareIllustratorPdf(
 	artwork: ArtworkDocument,
-	options: IllustratorPdfOptions = {},
-): PdfDocument {
+	options: IllustratorPdfOptions,
+) {
 	const pdf = compileArtworkPdf(artwork, { fonts: { ArialMT: "Helvetica" } })
 	const modified = options.modified ?? new Date(0)
 	const timestamp = dateString(modified)
 	const { native, meta } = nativeArtwork(artwork, modified)
-	if (typeof zlib.zstdCompressSync !== "function")
-		throw new Error(
-			"Editable Illustrator PDF output requires Node.js with Zstandard support",
-		)
-	const compressed = Buffer.concat([
-		Buffer.from("%AI24_ZStandard_Data"),
-		zlib.zstdCompressSync(Buffer.from(native, "latin1"), {
-			params: {
-				[zlib.constants.ZSTD_c_contentSizeFlag]: 0,
-				[zlib.constants.ZSTD_c_compressionLevel]: 3,
-			},
-		}),
-	])
+	return {
+		pdf,
+		timestamp,
+		title: artwork.artboards[0]!.name,
+		native: ascii(native),
+		meta: ascii(meta),
+	}
+}
+export function assembleIllustratorPdf(
+	{
+		pdf,
+		timestamp,
+		title,
+		native,
+		meta,
+	}: ReturnType<typeof prepareIllustratorPdf>,
+	frame: Uint8Array,
+): PdfDocument {
+	const compressed = concatBytes(ascii("%AI24_ZStandard_Data"), frame)
 	const objects = [...pdf.objects]
 	let last = objects.reduce((n, o) => Math.max(n, o.objectNumber), 0)
 	function add<T extends PdfIndirectValue>(value: T): PdfReference<T> {
@@ -66,7 +73,7 @@ export function compileIllustratorPdf(
 	// The marker is part of block one. NumBlock counts compressed streams.
 	const count = Math.ceil(compressed.length / blockSize)
 	const data: Record<string, PdfReference> = {}
-	const metadata = add(stream({}, Buffer.from(meta, "latin1")))
+	const metadata = add(stream({}, meta))
 	for (let i = 0; i < count; i++) {
 		data["AIPDFPrivateData" + (i + 1)] = add(
 			stream({}, compressed.subarray(i * blockSize, (i + 1) * blockSize)),
@@ -98,7 +105,7 @@ export function compileIllustratorPdf(
 	)
 	const info = add(
 		dictionary({
-			Title: asciiTextString(artwork.artboards[0]!.name),
+			Title: asciiTextString(title),
 			Creator: asciiTextString("Mondrian"),
 			Producer: asciiTextString("mondrian.pdf"),
 			ModDate: timestamp,
@@ -106,9 +113,10 @@ export function compileIllustratorPdf(
 	)
 	const id = hexString(
 		// Reference line breaks can change while the reflowing story stays identical.
-		createHash("sha256")
+		sha256
+			.create()
 			.update(serializePdf(pdf))
-			.update(native, "latin1")
+			.update(native)
 			.update(timestamp.bytes)
 			.digest()
 			.subarray(0, 16),

@@ -21,6 +21,7 @@ export default defineConfig({
 				entry: [
 					"src/index.ts",
 					"src/illustrator.ts",
+					"src/illustrator-browser.ts",
 					"src/inspect.ts",
 					"src/testing.ts",
 					"src/vitest.ts",
@@ -32,6 +33,7 @@ export default defineConfig({
 				mondrian: "bin/mondrian.ts",
 				index: "src/index.ts",
 				illustrator: "src/illustrator.ts",
+				"illustrator-browser": "src/illustrator-browser.ts",
 				inspect: "src/inspect.ts",
 				print: "src/print.ts",
 				testing: "src/testing.ts",

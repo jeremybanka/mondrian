@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { textString } from "../objects.ts"
 import type { ArtworkItem } from "./artwork.ts"
 import { formatPdfNumber as point } from "../syntax.ts"
 import { lines, uuid } from "./native-format.ts"
@@ -18,13 +19,14 @@ function print(v: Value, top = false): string {
 	const tokens = [...v].map(([k, x]) => "/" + k + " " + print(x)).join(" ")
 	return top ? " " + tokens : "<< " + tokens + " >>"
 }
-function encode85(data: Uint8Array) {
+function encode85(data: string) {
 	let str = ""
 	for (let i = 0; i < data.length; i += 4) {
 		const size = Math.min(4, data.length - i)
 		let n = 0,
 			out = ""
-		for (let j = 0; j < 4; j++) n = n * 256 + (data[i + j] ?? 0)
+		for (let j = 0; j < 4; j++)
+			n = n * 256 + (j < size ? data.charCodeAt(i + j) : 0)
 		if (size === 4 && n === 0) {
 			str += "z"
 			continue
@@ -47,13 +49,12 @@ function real(n: number) {
 	return Number.isInteger(rounded) ? point(rounded) + ".0" : point(rounded)
 }
 
-const utf = (value: string) =>
-	"(\xfe\xff" +
-	Buffer.from(value, "utf16le")
-		.swap16()
-		.toString("latin1")
-		.replace(/[()\\]/gu, "\\$&") +
-	")"
+function utf(value: string) {
+	let encoded = ""
+	for (const byte of textString(value).bytes)
+		encoded += String.fromCharCode(byte)
+	return "(" + encoded.replace(/[()\\]/gu, "\\$&") + ")"
+}
 const ref = (i: number) => fields([0, String(i)])
 const resource = (data: Value) =>
 	fields([0, [fields([0, data])]], [1, [ref(0)]])
@@ -297,7 +298,7 @@ export function textDocument(
 	const after = [
 		"%AI11_BeginTextDocument",
 		"/AI11TextDocument : /ASCII85Decode ,",
-		encode85(Buffer.from(engine, "latin1")) + "~>",
+		encode85(engine) + "~>",
 		point(8191 - width / 2) +
 			" " +
 			point(8191 - height / 2) +

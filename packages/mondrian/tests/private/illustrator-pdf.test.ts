@@ -19,8 +19,9 @@ import {
 	strokeTransforms,
 } from "../../examples/illustrator-text-transforms.ts"
 import { blackParagraph } from "../../examples/illustrator-area-entry.ts"
-import { typeProof } from "../../examples/illustrator-coverage.ts"
+import { alphaProof, typeProof } from "../../examples/illustrator-coverage.ts"
 import { compoundProof } from "../../examples/illustrator-from-pdf.ts"
+import { readFileSync } from "node:fs"
 import { zstdDecompressSync } from "node:zlib"
 import { expect, it } from "vite-plus/test"
 import {
@@ -487,8 +488,7 @@ it("preserves CMYK channels, gray, inverse named tint and stroke overprint", asy
 })
 
 it("writes exact binary sample planes with transformed image matrices from builders and parsed streams", async () => {
-	const { rasterProof, alphaProof } =
-		await import("../../examples/illustrator-coverage.ts")
+	const { rasterProof } = await import("../../examples/illustrator-coverage.ts")
 	for (const build of [rasterProof, alphaProof]) {
 		const pdf = build()
 		const { native } = extract(serializePdf(await withIllustratorEditing(pdf)))
@@ -530,7 +530,6 @@ it("writes exact binary sample planes with transformed image matrices from build
 })
 
 it("retains CMYK image channels and a matching document output profile", async () => {
-	const { readFileSync } = await import("node:fs")
 	const profile = readFileSync(
 		new URL(
 			"../public/fixtures/print-images/CGATS21_CRPC6.icc",
@@ -1170,4 +1169,117 @@ it("rejects distortion in text matrices even when only a later run has a stroke"
 				width === 100 ? /rotation or reflection/u : /scale factor/u,
 			)
 	}
+})
+
+it("translates a compound path and its Bézier handles onto the shorter second artboard", () => {
+	const art: ArtworkDocument = {
+		artboards: [
+			{ name: "West", width: 100, height: 120 },
+			{ name: "East", width: 80, height: 60 },
+		],
+		layers: [
+			{
+				name: "Art",
+				items: [
+					{
+						artboard: 1,
+						kind: "path",
+						closed: true,
+						fill: rgb(0, 0.5, 0),
+						fillRule: "evenodd",
+						points: [
+							{ at: [5, 10], outgoing: [10, 40] },
+							{ at: [60, 10], incoming: [55, 40] },
+						],
+						subpaths: [
+							{
+								closed: true,
+								points: [{ at: [20, 15] }, { at: [40, 15] }, { at: [30, 22] }],
+							},
+						],
+					},
+				],
+			},
+		],
+	}
+	const bytes = serializePdf(compileIllustratorPdf(art))
+	// Public path coordinates stay local. Native coordinates include West plus
+	// the 36 pt gutter, with Y measured from the top of East.
+	const { native } = extract(bytes)
+	expect(native).toContain(
+		"*u\r141 -50 m\r146 -20 191 -20 196 -50 C\r141 -50 L\rf\r156 -45 m\r176 -45 L\r166 -38 L\r156 -45 L\rf\r*U",
+	)
+	expect(artworkFromPdf(parsePdf(bytes)).layers[0]!.items).toMatchObject(
+		art.layers[0]!.items,
+	)
+})
+
+it("checks the full wrapped canvas including the gap between rows", () => {
+	const layout = (height: number) =>
+		compileIllustratorPdf({
+			artboards: [
+				{ name: "Top", width: 10000, height: 8000 },
+				{ name: "Bottom", width: 10000, height },
+			],
+			layers: [{ name: "Art", items: [] }],
+		})
+	checkOpeningView(extract(serializePdf(layout(8346))).native, 10000, 16382)
+	expect(() => layout(8347)).toThrow(/exceed the Illustrator canvas/u)
+})
+
+it("keeps embedded images and styled text out of the JSX target, including in groups", () => {
+	const image = artworkFromPdf(alphaProof())
+	expect(() => serializeIllustratorScript(image)).toThrow(/Embedded images/u)
+	const label = {
+		kind: "pointText",
+		font: "ArialMT",
+		text: "A",
+		at: [1, 10],
+		size: 8,
+		fill: rgb(0, 0, 0),
+	} as const
+	for (const style of [
+		{ rise: 2 },
+		{ wordSpacing: 1 },
+		{ horizontalScale: 75 },
+		{ characterSpacing: 0.2 },
+	]) {
+		expect(() =>
+			serializeIllustratorScript({
+				artboards: [{ name: "Board", width: 50, height: 40 }],
+				layers: [
+					{
+						name: "Text",
+						items: [{ kind: "group", items: [{ ...label, ...style }] }],
+					},
+				],
+			}),
+		).toThrow(/Advanced text styles/u)
+	}
+})
+
+it("rejects per-image rendering intent in both live and parsed PDFs", async () => {
+	const pdf = createPdfDocument()
+	const image = pdf.rgbImage({
+		width: 1,
+		height: 1,
+		data: Uint8Array.of(20, 40, 60),
+		sourceProfile: readFileSync(
+			new URL(
+				"../public/fixtures/print-images/DisplayP3-v4.icc",
+				import.meta.url,
+			),
+		),
+		renderingIntent: "perceptual",
+	})
+	pdf.setPages(
+		pdf.page({
+			mediaBox: rectangle(0, 0, 50, 50),
+			content: [pdf.placeImage({ image, at: [1, 1], width: 10, height: 10 })],
+		}),
+	)
+	await expect(withIllustratorEditing(pdf)).rejects.toThrow(/image intent/u)
+	await expect(
+		withIllustratorEditing(parsePdf(pdf.serialize())),
+	).rejects.toThrow(/image attributes/u)
 })

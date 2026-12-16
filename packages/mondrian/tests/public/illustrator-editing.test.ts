@@ -225,6 +225,18 @@ it("fails before returning partial artwork or changing unsupported input", async
 	const old = createPdfDocument({ version: "1.2" })
 	old.setPages(old.page({ mediaBox }))
 	await expect(withIllustratorEditing(old)).rejects.toThrow(/1.3/u)
+	await expect(
+		withIllustratorEditing(
+			extendPage({
+				Group: dictionary({
+					S: name("Transparency"),
+					I: true,
+					K: false,
+					CS: name("DeviceGray"),
+				}),
+			}),
+		),
+	).rejects.toThrow(/transparency blending space/u)
 	const shared = extendPage({ PieceInfo: reference(90), Other: reference(90) })
 	shared.objects.push(indirectObject(90, dictionary({})))
 	await expect(withIllustratorEditing(shared)).rejects.toThrow(
@@ -272,6 +284,13 @@ it("rejects catalog-level conflicts and targets the reachable page even when it 
 			withCatalog({ PieceInfo: dictionary({ Illustrator: dictionary({}) }) }),
 		),
 	).rejects.toThrow(/already contains/u)
+	for (const [intents, reason] of [
+		[array(dictionary({}), dictionary({})), /Unsupported output intents/u],
+		[array(dictionary({ S: name("GTS_PDFX") })), /CMYK PDF\/X output profile/u],
+	] as const)
+		await expect(
+			withIllustratorEditing(withCatalog({ OutputIntents: intents })),
+		).rejects.toThrow(reason)
 	const page = pageOf(source)
 	const unrelated = indirectObject(100, page.value)
 	const reordered = {

@@ -6,6 +6,7 @@ import {
 	ascii,
 	asciiTextString,
 	hexString,
+	literalString,
 	gray,
 	createPdfDocument,
 	createPdfObjectBuilder,
@@ -42,8 +43,15 @@ function pageWith(
 		colorSpace?: PdfDictionaryEntries
 		font?: PdfDictionaryEntries
 		form?: PdfDictionaryEntries
+		image?: {
+			entries: PdfDictionaryEntries
+			data: Uint8Array
+			mask?: PdfDictionaryEntries
+		}
 		layerName?: PdfValue
 		visibility?: PdfDictionaryEntries
+		layer?: PdfDictionaryEntries
+		graphicsState?: PdfValue
 	} = {},
 ) {
 	const pdf = createPdfObjectBuilder()
@@ -51,8 +59,46 @@ function pageWith(
 	const layer =
 		options.layerName === undefined
 			? undefined
-			: pdf.add(dictionary({ Type: name("OCG"), Name: options.layerName }))
+			: pdf.add(
+					dictionary({
+						Type: name("OCG"),
+						Name: options.layerName,
+						...options.layer,
+					}),
+				)
+	function addImage(entries: PdfDictionaryEntries, data: Uint8Array) {
+		return pdf.add(
+			stream(
+				{
+					Type: name("XObject"),
+					Subtype: name("Image"),
+					BitsPerComponent: 8,
+					Width: 1,
+					Height: 1,
+					ColorSpace: name("DeviceRGB"),
+					...entries,
+				},
+				data,
+			),
+		)
+	}
+	const image =
+		options.image &&
+		addImage(
+			{
+				...options.image.entries,
+				SMask:
+					options.image.mask &&
+					addImage(
+						{ ColorSpace: name("DeviceGray"), ...options.image.mask },
+						Uint8Array.of(128),
+					),
+			},
+			options.image.data,
+		)
 	const resources = dictionary({
+		ExtGState:
+			options.graphicsState && dictionary({ Paint: options.graphicsState }),
 		ColorSpace: options.colorSpace && dictionary(options.colorSpace),
 		Font: options.font
 			? dictionary({
@@ -67,21 +113,23 @@ function pageWith(
 					),
 				})
 			: undefined,
-		XObject: options.form
-			? dictionary({
-					Form: pdf.add(
-						stream(
-							{
-								Type: name("XObject"),
-								Subtype: name("Form"),
-								BBox: array(0, 0, 100, 100),
-								...options.form,
-							},
-							ascii("1 2 3 4 re f"),
+		XObject: image
+			? dictionary({ Image: image })
+			: options.form
+				? dictionary({
+						Form: pdf.add(
+							stream(
+								{
+									Type: name("XObject"),
+									Subtype: name("Form"),
+									BBox: array(0, 0, 100, 100),
+									...options.form,
+								},
+								ascii("1 2 3 4 re f"),
+							),
 						),
-					),
-				})
-			: undefined,
+					})
+				: undefined,
 		Properties: layer ? dictionary({ Layer: layer }) : undefined,
 	})
 	const page = pdf.add(
@@ -540,6 +588,8 @@ it.each([
 	[{ Group: dictionary({ S: name("Transparency") }) }, "Form group"],
 	[{ Matrix: array(1, 2) }, "six matrix entries"],
 	[{ Matrix: 1 }, "Form matrix"],
+	[{ Subtype: name("PS") }, "Unsupported XObject"],
+	[{ BBox: array(0, 0, 50, 0) }, "clipping rectangle"],
 	[{ BBox: array(1, 2) }, "Form BBox"],
 ] as const)("fails explicitly on unsafe Form XObjects %j", (form, message) => {
 	expect(() => artworkFromPdf(pageWith(["/Form Do"], { form }))).toThrow(
@@ -607,7 +657,8 @@ it("keeps classified processing steps out of ordinary RGB artwork", () => {
 		processingStep: { group: "Structural", type: "Cutting" },
 	})
 	pdf.setPages(pdf.page({ mediaBox }))
-	expect(() => artworkFromPdf(pdf)).toThrow(/Processing-step/u)
+	for (const source of [pdf, parsePdf(pdf.serialize())])
+		expect(() => artworkFromPdf(source)).toThrow(/Processing-step/u)
 })
 
 it("preserves even-odd fill without a stroke and validates both builder fill methods", () => {
@@ -689,4 +740,219 @@ it("scopes partial clipping rectangles through q/Q without clipping later siblin
 		},
 		{ kind: "rectangle" },
 	])
+})
+
+it("keeps neutral graphics settings and rejects compositing that changes the artwork", async () => {
+	const neutral = {
+		Type: name("ExtGState"),
+		CA: 1,
+		ca: 1,
+		BM: name("Normal"),
+		SMask: name("None"),
+	}
+	const paint = (settings: PdfValue) =>
+		pageWith(["/Paint gs 1 2 3 4 re f"], { graphicsState: settings })
+	expect(
+		artworkFromPdf(await withIllustratorEditing(paint(dictionary(neutral))))
+			.layers[0]!.items,
+	).toMatchObject([{ kind: "rectangle", at: [1, 2] }])
+	for (const [entry, reason] of [
+		[name("Unknown"), /ExtGState dictionary/u],
+		[dictionary({ ...neutral, ca: 0.5 }), /graphics state \/ca/u],
+		[dictionary({ ...neutral, BM: name("Multiply") }), /graphics state \/BM/u],
+	] as const)
+		await expect(withIllustratorEditing(paint(entry))).rejects.toThrow(reason)
+})
+
+it("declines spot color spaces that cannot preserve the plate and its alternate", async () => {
+	const ramp = {
+		FunctionType: 2,
+		Domain: array(0, 1),
+		Range: array(0, 1, 0, 1, 0, 1),
+		C0: array(1, 1, 1),
+		C1: array(0, 0.6, 0.7),
+		N: 1,
+	}
+	function ink(changes: PdfDictionaryEntries = {}, alternate = "DeviceRGB") {
+		return array(
+			name("Separation"),
+			name("SeaGlass"),
+			name(alternate),
+			dictionary({ ...ramp, ...changes }),
+		)
+	}
+	const conflict = pageWith(
+		["/Sea cs 0.4 scn 0 0 8 8 re f /Other cs 0.8 scn 10 0 8 8 re f"],
+		{
+			colorSpace: { Sea: ink(), Other: ink({ C1: array(1, 0, 0) }) },
+		},
+	)
+	await expect(withIllustratorEditing(conflict)).rejects.toThrow(
+		/Conflicting spot ink SeaGlass/u,
+	)
+	const swatch = (Sea: PdfValue) =>
+		pageWith(["/Sea cs 0.4 scn 0 0 8 8 re f"], { colorSpace: { Sea } })
+	expect(artworkFromPdf(swatch(ink())).layers[0]!.items[0]).toMatchObject({
+		fill: { space: "Separation", tint: 0.4, ink: { name: "SeaGlass" } },
+	})
+	for (const [space, reason] of [
+		[name("DeviceRGB"), /Unsupported color space/u],
+		[ink({}, "DeviceGray"), /spot ink alternate/u],
+		[ink({ C1: array(0, 1) }), /Invalid tint transform C1/u],
+		[ink({ Domain: array(0, 0.5) }), /domain or range/u],
+		[ink({ Range: array(0, 1, 0, 1, 0, 0.5) }), /domain or range/u],
+	] as const)
+		await expect(withIllustratorEditing(swatch(space))).rejects.toThrow(reason)
+	await expect(
+		withIllustratorEditing(raw("0.4 scn 0 0 8 8 re f")),
+	).rejects.toThrow(/Expected a spot ink/u)
+})
+
+it("distinguishes extracting layer content from promising editable layer behavior", async () => {
+	const layerName = asciiTextString("Artwork")
+	const content = ["/OC /Layer BDC 1 1 10 10 re f EMC"]
+	const nested = pageWith(content, {
+		layerName,
+		visibility: { Order: array(array(asciiTextString("Folder"))) },
+	})
+	expect(artworkFromPdf(nested).layers[0]).toMatchObject({
+		name: "Artwork",
+		visible: false,
+		items: [{ kind: "rectangle" }],
+	})
+	await expect(withIllustratorEditing(nested)).rejects.toThrow(
+		/flat layer order/u,
+	)
+	const screen = pageWith(content, {
+		layerName,
+		layer: {
+			Usage: dictionary({ View: dictionary({ ViewState: name("OFF") }) }),
+		},
+	})
+	await expect(withIllustratorEditing(screen)).rejects.toThrow(/layer usage/u)
+})
+
+it("bounds nested forms without dropping the innermost artwork", async () => {
+	const pdf = createPdfDocument()
+	let item = pdf.graphics((g) => g.rectangle(2, 3, 4, 5).fill())
+	for (let i = 1; i <= 33; i++) {
+		item = pdf.form({ bbox: mediaBox, content: [item] })
+		if (i < 32) continue
+		pdf.setPages(pdf.page({ mediaBox, content: [item] }))
+		for (const source of [pdf, parsePdf(pdf.serialize())]) {
+			if (i === 32)
+				expect(artworkFromPdf(source).layers[0]!.items).toMatchObject([
+					{ kind: "rectangle", at: [2, 3] },
+				])
+			else
+				await expect(withIllustratorEditing(source)).rejects.toThrow(
+					/Form nesting limit/u,
+				)
+		}
+	}
+})
+
+it("preserves 32 nested clipping rectangles and rejects one more", async () => {
+	const clip = "0 0 50 50 re W n "
+	const box = "1 1 5 5 re f"
+	let item = artworkFromPdf(raw(clip.repeat(32) + box)).layers[0]!.items[0]!
+	for (let i = 0; i < 32; i++) {
+		if (item.kind !== "group")
+			throw new Error("Expected clip group at depth " + i)
+		expect(item.clip).toEqual([50, 0, 0, 50, 0, 0])
+		expect(item.items).toHaveLength(1)
+		item = item.items[0]!
+	}
+	expect(item).toMatchObject({
+		kind: "rectangle",
+		at: [1, 1],
+		width: 5,
+		height: 5,
+	})
+	await expect(
+		withIllustratorEditing(raw(clip.repeat(33) + box)),
+	).rejects.toThrow(/Too many nested clipping paths/u)
+})
+
+it("rejects image overprint on both sides of serialization", async () => {
+	const pdf = createPdfDocument()
+	const image = pdf.jpeg(
+		readFileSync(new URL("./fixtures/print-images/rgb.jpg", import.meta.url)),
+	)
+	const content = pdf.graphics((g) =>
+		g
+			.paintState({
+				fillOverprint: true,
+				strokeOverprint: false,
+				overprintMode: 1,
+			})
+			.drawImage(image, 10, 20, 30, 40),
+	)
+	pdf.setPages(pdf.page({ mediaBox, content: [content] }))
+	for (const source of [pdf, parsePdf(pdf.serialize())])
+		await expect(withIllustratorEditing(source)).rejects.toThrow(
+			/image overprint/u,
+		)
+})
+
+it("rejects symbol encodings instead of interpreting their bytes as WinAnsi", async () => {
+	const pdf = createPdfDocument()
+	for (const face of ["Symbol", "ZapfDingbats"] as const) {
+		const label = pdf.text((t) =>
+			t.font(pdf.standardFont(face), 12).show(literalString(ascii("A"))),
+		)
+		pdf.setPages(pdf.page({ mediaBox, content: [label] }))
+		await expect(withIllustratorEditing(pdf)).rejects.toThrow(/WinAnsi/u)
+	}
+})
+
+it("rejects an area text callback that fails to return a decision", async () => {
+	const doc = pageWith(["BT /F 12 Tf (A) Tj ET"], { font: {} })
+	await expect(
+		withIllustratorEditing(doc, {
+			// @ts-expect-error JavaScript callers can forget to return a frame.
+			areaText: () => undefined,
+		}),
+	).rejects.toThrow(/frame or null/u)
+})
+
+it("rejects image sample and soft mask descriptions that would change on embedding", async () => {
+	const paint = ["/Image Do"]
+	const data = Uint8Array.of(0, 128, 255)
+	for (const [entries, mask, reason] of [
+		[{ Width: undefined }, undefined, /Missing image dimensions/u],
+		[{ Decode: array(1, 0, 1, 0, 1, 0) }, undefined, /image attributes/u],
+		[{}, { ColorSpace: name("DeviceRGB") }, /Unsupported image soft mask/u],
+		[{}, { Matte: array(0, 0, 0) }, /image attributes/u],
+		[{ Width: 2 }, { Width: 2 }, /Invalid image alpha length/u],
+		[{}, undefined, /Unsupported image color space/u],
+	] as const) {
+		const doc = pageWith(paint, {
+			image: { entries, data, ...(mask ? { mask } : {}) },
+		})
+		await expect(withIllustratorEditing(doc)).rejects.toThrow(reason)
+	}
+	const jpeg = readFileSync(
+		new URL("./fixtures/print-images/rgb.jpg", import.meta.url),
+	)
+	const mismatch = pageWith(paint, {
+		image: { entries: { Filter: name("DCTDecode") }, data: jpeg },
+	})
+	await expect(withIllustratorEditing(mismatch)).rejects.toThrow(
+		/JPEG dictionary/u,
+	)
+})
+
+it("requires process CMYK or a named plate for overprinting a path", async () => {
+	for (const [gs, paint] of [
+		[{ op: true }, "1 0 0 rg 1 1 5 5 re f"],
+		[{ OP: true }, "1 0 0 RG 1 1 5 5 re S"],
+	] as const) {
+		const source = pageWith(["/Paint gs " + paint], {
+			graphicsState: dictionary({ OPM: 1, ...gs }),
+		})
+		await expect(withIllustratorEditing(source)).rejects.toThrow(
+			/Overprint requires CMYK or spot/u,
+		)
+	}
 })

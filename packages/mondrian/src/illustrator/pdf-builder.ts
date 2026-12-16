@@ -6,6 +6,7 @@ import {
 	getFontRecord,
 	type PdfContent,
 } from "../content.ts"
+import type { ImageSources } from "./images.ts"
 import type { PdfOptionalContentGroup } from "../optional-content.ts"
 import type { ArtworkDocument, ArtworkItem } from "./artwork.ts"
 import { initialState, formClip, mappedFont } from "./pdf-operators.ts"
@@ -13,6 +14,7 @@ import { PdfPath, point, concat, type Matrix } from "./pdf-path.ts"
 import { PdfText, type PdfArtworkOptions } from "./pdf-text.ts"
 
 interface Context {
+	images: ImageSources
 	board: ArtworkDocument["artboards"][number]
 	artboard: number
 	matrix: Matrix
@@ -170,14 +172,14 @@ export function drawBuilder(
 					if (state.paintState?.fillOverprint)
 						throw new TypeError("Unsupported image overprint")
 					const image = getImageRecord(op.image)
-					const data = {
-						width: image.width,
-						height: image.height,
-						data: Uint8Array.from(image.bytes),
-						...(image.alpha ? { alpha: Uint8Array.from(image.alpha) } : {}),
-					}
-					const source =
-						image.encoding === "jpeg"
+					const source = ctx.images.get(op.image, () => {
+						const data = {
+							width: image.width,
+							height: image.height,
+							data: Uint8Array.from(image.bytes),
+							...(image.alpha ? { alpha: Uint8Array.from(image.alpha) } : {}),
+						}
+						return image.encoding === "jpeg"
 							? data.data
 							: image.sourceProfile
 								? {
@@ -188,6 +190,7 @@ export function drawBuilder(
 											: {}),
 									}
 								: { ...data, destinationProfile: ctx.outputIntent!.profile }
+					})
 					ctx.emit(
 						{
 							kind: "image",
@@ -236,6 +239,11 @@ export function drawBuilder(
 					if (op.op === "renderingMode") state.renderingMode = op.mode
 					else state[op.op] = op.value
 					break
+				default:
+					throw new TypeError(
+						"Unsupported builder operation " +
+							JSON.stringify(op satisfies never),
+					)
 			}
 		}
 		if (path.points.length) throw new TypeError("Unfinished path")

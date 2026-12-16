@@ -174,7 +174,8 @@ const script = String.raw`#target illustrator
                     point([m[4]+m[0]+m[2],m[5]+m[1]+m[3]]),point([m[4]+m[2],m[5]+m[3]])]);
                 mask.closed = true;
                 mask.filled = mask.stroked = false;
-                mask.clipping = item.clipped = true;
+                mask.clipping = true;
+                item.clipped = true;
             }
         } else if (spec.kind === "pointText" || spec.kind === "areaText") {
             item = text(parent, spec);

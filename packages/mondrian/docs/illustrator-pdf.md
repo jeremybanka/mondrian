@@ -7,6 +7,23 @@
 
 See the [export guide](../README.md#create-editable-illustrator-artwork) for supported inputs and restrictions.
 
+## Builder coverage and boundaries
+
+The table covers the semantic PDF builder and its text, graphics and color callbacks. A mapped method can have unsupported arguments or interactions. This inventory does not measure the percentage of files that will open correctly in Illustrator.
+
+| Builder input                                                                             | Editable representation                                                     | Limits and desktop evidence needed                                                                                                                                                            |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page`, `pages`, `setPages`                                                               | One artboard per leaf in page order                                         | Page tree nesting is PDF bookkeeping. M90 tests unequal artboards and one shared layer.                                                                                                       |
+| Page layers, `optionalContentGroup`, `optionalContent`, `setOptionalContentConfiguration` | Flat layers with initial visibility                                         | Reject conflicting stacking order, processing steps and unsupported usage rules. A PDF viewer visibility lock is different from an Illustrator artwork lock. M87 tests the artwork lock.      |
+| `group`, `form`, `transform`, `concatMatrix`                                              | Nested groups, independently editable instances and transformed coordinates | Form bounds can become clipping groups. Arbitrary clipping and groups spanning layers are unsupported. M87 and M94 test grouping and masks.                                                   |
+| `path`, `rectangle`, `graphics`, path construction, fill, stroke, caps and widths         | Bézier and compound paths with shared paint                                 | Reject device hairlines and nonuniform or sheared strokes. M86 tested two closed rectangular contours with fill and stroke.                                                                   |
+| Process and spot fill and stroke, `paintState`                                            | One process model plus gray and supported named path tints                  | M91 tests a linear CMYK spot alternate and mode 1 overprint. RGB spot alternates have automated checks only. No mixed RGB/CMYK process artwork, nonlinear tints, spot text or text overprint. |
+| `standardFont`, `text`, font selection, positioning, `show`, leading and line advances    | Installed fonts, point text and single-story area frames                    | Twelve standard WinAnsi faces. No Symbol, ZapfDingbats or custom encodings. Parsed multiline text needs caller intent. Only fixed flow preserves blank paragraphs. Check M88 and M89.         |
+| Text rendering mode, character and word spacing, horizontal scale and rise                | Character runs in a live story                                              | Tracking must be representable in whole thousandths of an em. Stroke settings are restricted. M88 tests selected combinations.                                                                |
+| `jpeg`, `image`, `rgbImage`, `placeImage`, `drawImage`                                    | Embedded raster samples under each placement transform                      | Baseline gray/RGB JPEG and supported eight-bit sample planes. Check M92 and M93. CMYK samples, profile interpretation and intent restrictions have no desktop verification here.              |
+
+`compile` and `serialize` remain PDF operations. Augmentation retains the public PDF objects including metadata and image resources. The editable representation does not replicate every PDF concept. Passing a compiled or parsed document also loses the builder’s logical names, grouping and frame declarations.
+
 ## Extensions pending desktop checks
 
 Run `node packages/mondrian/examples/illustrator-coverage.ts output` after building. Automated checks inspect decoded native records and render the public pages. The checks below require Illustrator.
@@ -46,7 +63,7 @@ The tester discarded the post-reopen edits. These are visual and interactive obs
 
 ## Artwork-first desktop checks
 
-Run `node packages/mondrian/examples/coastal-garden.ts` with an existing output directory and open `Coastal Garden - Editable.pdf` (M67). Check the Paper, Illustration and Typography layers, the point labels, the reflowing paragraph and the movable Sun path. Drag the frame edge to check reflow. Editing width in Transform can scale the type.
+These checks used the original M67. Running `node packages/mondrian/examples/coastal-garden.ts` with an existing output directory now generates the M89 revision of `Coastal Garden - Editable.pdf`. Check the Paper, Illustration and Typography layers, the point labels, the reflowing paragraph and the movable Sun path. Drag the frame edge to check reflow. Editing width in Transform can scale the type.
 
 ### Repeated saves
 

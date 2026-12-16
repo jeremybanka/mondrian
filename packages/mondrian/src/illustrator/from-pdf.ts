@@ -25,6 +25,7 @@ import {
 	type ArtworkItem,
 	type ArtworkLayer,
 } from "./artwork.ts"
+import { ImageSources } from "./images.ts"
 import { drawBuilder } from "./pdf-builder.ts"
 import { getOptionalContentGroup } from "../optional-content.ts"
 import { drawContent } from "./pdf-operators.ts"
@@ -73,6 +74,7 @@ export function readArtwork(
 ): ArtworkDocument {
 	let outputIntent: ArtworkDocument["outputIntent"]
 	let blendingSpace: ArtworkDocument["blendingSpace"]
+	const images = new ImageSources()
 	const artboards: Board[] = []
 	const layers: Layer[] = []
 	const byGroup = new Map<object, Layer>()
@@ -141,6 +143,7 @@ export function readArtwork(
 			options,
 			emit,
 			matrix,
+			images,
 			editing: editingTarget !== undefined,
 			outputIntent,
 		}

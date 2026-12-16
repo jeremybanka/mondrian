@@ -13,6 +13,19 @@ import type { Context } from "./pdf-operators.ts"
 
 type Image = Extract<ArtworkItem, { kind: "image" }>
 
+// A reused XObject can have many placements. Read and copy each source
+// only once per conversion, before the native size check counts placements.
+export class ImageSources {
+	private cache = new WeakMap<object, Image["source"]>()
+	get(key: object, load: () => Image["source"]) {
+		const prior = this.cache.get(key)
+		if (prior) return prior
+		const data = load()
+		this.cache.set(key, data)
+		return data
+	}
+}
+
 // Accept precisely the image dictionaries Mondrian emits. In particular,
 // neither a Decode array nor a matte can be ignored when copying samples.
 export function readImage(ctx: Context, s: PdfStream): Image["source"] {

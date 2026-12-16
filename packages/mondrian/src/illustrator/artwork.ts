@@ -187,6 +187,13 @@ function validateContour(item: ArtworkContour, path: string) {
 function validateStyle(style: ArtworkTextStyle, path: string) {
 	label(style.font, path + ".font")
 	positive(style.size, path + ".size")
+	for (const c of [style.fill, style.strokeColor])
+		if (c)
+			check(
+				["DeviceRGB", "DeviceCMYK", "DeviceGray"].includes(c.space),
+				path,
+				"process text colors",
+			)
 	color(style.fill, path + ".fill")
 	if (style.strokeColor) color(style.strokeColor, path + ".strokeColor")
 	for (const key of ["rise", "characterSpacing", "wordSpacing"] as const)

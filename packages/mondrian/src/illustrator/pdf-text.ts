@@ -214,19 +214,25 @@ export class PdfText {
 			if (this.editing) {
 				if (frame === undefined)
 					throw new TypeError("areaText must return a frame or null")
-				if (lines.some((line) => !line.trim()))
+				if (frame?.flow !== "fixed" && lines.some((line) => !line.trim()))
 					throw new TypeError("Editable text cannot preserve blank lines")
 			}
 			function appearance(part: Line[]) {
 				const start = part[0]!
 				const runs = part.flatMap((line, i) =>
-					line.runs.map((run, j) => ({
-						...run,
-						length:
-							run.length +
-							Number(i < part.length - 1 && j === line.runs.length - 1),
-					})),
+					(line.runs.length ? line.runs : [{ ...line.style, length: 0 }]).map(
+						(run, j) => ({
+							...run,
+							length:
+								run.length +
+								Number(
+									i < part.length - 1 &&
+										j === Math.max(0, line.runs.length - 1),
+								),
+						}),
+					),
 				)
+				if (runs.at(-1)?.length === 0) runs.pop()
 				const { transform, style } = start
 				const mixed = runs.some(
 					(run) =>

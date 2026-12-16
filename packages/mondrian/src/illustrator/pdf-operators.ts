@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { readImage } from "./images.ts"
+import { readImage, type ImageSources } from "./images.ts"
 import { installedFonts, installedName } from "./fonts.ts"
 import { rgb, gray, cmyk, separation, spot } from "../color.ts"
 import {
@@ -28,6 +28,7 @@ import { PdfText, type PdfArtworkOptions, type TextState } from "./pdf-text.ts"
 type State = PaintState & TextState & { clips?: readonly Matrix[] }
 type Value = PdfIndirectValue | undefined
 export interface Context {
+	images: ImageSources
 	decode: (stream: PdfStream) => Uint8Array
 	outputIntent?: ArtworkDocument["outputIntent"]
 	board: ArtworkDocument["artboards"][number]
@@ -143,11 +144,12 @@ function spotSpace(ctx: Context, space: Value) {
 		fn = ctx.resolve(space.items[3])
 	if (
 		!name ||
-		alternate !== "DeviceCMYK" ||
+		(alternate !== "DeviceCMYK" && alternate !== "DeviceRGB") ||
 		!isKind(fn, "dictionary") ||
 		ctx.field(fn, "FunctionType") !== 2
 	)
 		throw new TypeError("Unsupported spot ink alternate")
+	const count = alternate === "DeviceRGB" ? 3 : 4
 	function values(key: string, length: number) {
 		const v = ctx.field(fn as PdfDictionary, key)
 		if (!isKind(v, "array") || v.items.length !== length)
@@ -156,11 +158,13 @@ function spotSpace(ctx: Context, space: Value) {
 	}
 	if (
 		values("Domain", 2).join() !== "0,1" ||
-		(ctx.field(fn, "Range") && values("Range", 8).join() !== "0,1,0,1,0,1,0,1")
+		(ctx.field(fn, "Range") &&
+			values("Range", count * 2).some((v, i) => v !== i % 2))
 	)
 		throw new TypeError("Unsupported tint transform domain or range")
 	function endpoint(key: string) {
-		const v = values(key, 4)
+		const v = values(key, count)
+		if (count === 3) return rgb(v[0]!, v[1]!, v[2]!)
 		return cmyk(v[0]!, v[1]!, v[2]!, v[3]!)
 	}
 	return spot(
@@ -191,7 +195,11 @@ function drawForm(
 		if (state.paintState?.fillOverprint)
 			throw new TypeError("Unsupported image overprint")
 		ctx.emit(
-			{ kind: "image", matrix: state.matrix, source: readImage(ctx, form) },
+			{
+				kind: "image",
+				matrix: state.matrix,
+				source: ctx.images.get(form, () => readImage(ctx, form)),
+			},
 			group,
 		)
 		return

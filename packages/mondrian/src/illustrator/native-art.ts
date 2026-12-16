@@ -99,36 +99,45 @@ function identifiers() {
 function identity(uid: string) {
 	return ["%_/ArtDictionary :", uid, "%_;", "%_"]
 }
+function rgbOperands(rgb: readonly [number, number, number]) {
+	// Legacy readers use the first four operands. The final three are RGB.
+	const v = Math.max(...rgb)
+	const alt = rgb.map((x) => (v === 0 ? 0 : 1 - x / v))
+	return [...alt, 1 - v, ...rgb].map(num)
+}
 function paint(color: PdfColor, stroke = false) {
 	if (color.space === "Separation") {
 		const { full, zero, exponent, sourceProfile } = color.ink.tintTransform
 		if (
-			full.space !== "DeviceCMYK" ||
+			full.space === "DeviceGray" ||
 			sourceProfile ||
 			exponent !== 1 ||
-			zero.components.some((v) => v !== 0)
+			zero.components.some((v) => v !== (full.space === "DeviceRGB" ? 1 : 0))
 		)
 			throw new TypeError(
-				"Editable spot ink requires a linear paper-to-CMYK tint transform",
+				"Editable spot ink requires a linear paper-to-process tint transform",
 			)
 		// Illustrator's x/X operand is the fraction of paper, opposite to PDF tint.
 		return [
-			...full.components.map(num),
+			...(full.space === "DeviceRGB"
+				? rgbOperands(full.components)
+				: full.components.map(num)),
 			literal(color.ink.name),
 			num(1 - color.tint),
-			stroke ? "X" : "x",
+			full.space === "DeviceRGB"
+				? stroke
+					? "1 XX"
+					: "1 Xx"
+				: stroke
+					? "X"
+					: "x",
 		].join(" ")
 	}
 	if (color.space === "DeviceGray")
 		return num(color.components[0]) + (stroke ? " G" : " g")
 	if (color.space === "DeviceCMYK")
 		return color.components.map(num).join(" ") + (stroke ? " K" : " k")
-	const rgb = color.components
-	const [r, g, b] = rgb
-	// Simple alternate CMYK values for legacy readers. Last three components are RGB.
-	const v = Math.max(r, g, b)
-	const alt = rgb.map((x) => (v === 0 ? 0 : 1 - x / v))
-	return [...alt, 1 - v, ...rgb].map(num).join(" ") + (stroke ? " XA" : " Xa")
+	return rgbOperands(color.components).join(" ") + (stroke ? " XA" : " Xa")
 }
 function shape(
 	item: Extract<ArtworkItem, { kind: "rectangle" | "path" }>,
@@ -395,13 +404,15 @@ function colorModel(art: ArtworkDocument) {
 			? art.blendingSpace.rgbProfile
 			: undefined
 	let sampleBytes = 0
+	let cmykSpot = false
 	const inks = new Map<string, string>()
 	function use(c: PdfColor | undefined) {
 		if (c?.space === "DeviceRGB") rgb = true
 		if (c?.space === "DeviceCMYK") cmyk = true
 		if (c?.space === "Separation") {
 			const { name, tintTransform } = c.ink
-			const signature = JSON.stringify(tintTransform.full.components)
+			if (tintTransform.full.space === "DeviceCMYK") cmykSpot = true
+			const signature = JSON.stringify(tintTransform.full)
 			if (inks.has(name) && inks.get(name) !== signature)
 				throw new TypeError("Conflicting spot ink " + name)
 			inks.set(name, signature)
@@ -450,7 +461,7 @@ function colorModel(art: ArtworkDocument) {
 	for (const layer of art.layers) layer.items.forEach(visit)
 	if (rgb && cmyk)
 		throw new TypeError("Mixed RGB and CMYK process colors require conversion")
-	return cmyk || (!rgb && inks.size) ? 2 : 1
+	return cmyk || (!rgb && cmykSpot) ? 2 : 1
 }
 export function nativeArtwork(art: ArtworkDocument, modified: Date) {
 	const model = colorModel(art)

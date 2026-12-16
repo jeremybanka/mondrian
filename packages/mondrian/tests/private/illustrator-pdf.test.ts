@@ -412,6 +412,15 @@ it("writes exact binary sample planes with transformed image matrices from build
 		const pdf = build()
 		const { native } = extract(serializePdf(await withIllustratorEditing(pdf)))
 		const parsed = parsePdf(pdf.serialize())
+		if (build === rasterProof)
+			for (const source of [pdf, parsed]) {
+				const [left, right] = artworkFromPdf(source).layers[0]!.items
+				expect(
+					left?.kind === "image" &&
+						right?.kind === "image" &&
+						left.source === right.source,
+				).toBe(true)
+			}
 		expect(
 			extract(serializePdf(await withIllustratorEditing(parsed))).native,
 		).toBe(native)
@@ -486,4 +495,101 @@ it("keeps unpainted masks after the art in the native clipping group", async () 
 		serializePdf(await withIllustratorEditing(parsePdf(pdf.serialize()))),
 	).native
 	expect(parsed.match(/h\rW\rn\rQ\r/gu)).toHaveLength(6)
+})
+
+it("preserves named RGB path tints but rejects nonlinear tints and mode zero overprint", async () => {
+	const { separation, spot, cmyk } = await import("../../src/index.ts")
+	const ink = (exponent: number) =>
+		spot(
+			separation("Harbor", {
+				type: "exponential",
+				zero: rgb(1, 1, 1),
+				full: rgb(0.2, 0.4, 0.6),
+				exponent,
+			}),
+			0.25,
+		)
+	for (const [fill, reason] of [
+		[ink(1), null],
+		[ink(2), /linear/u],
+		[cmyk(1, 0, 0, 0), /overprint mode 1/u],
+	] as const) {
+		const pdf = createPdfDocument()
+		pdf.setPages(
+			pdf.page({
+				mediaBox: rectangle(0, 0, 80, 80),
+				content: [
+					pdf.rectangle({
+						at: [2, 2],
+						width: 60,
+						height: 60,
+						fill,
+						stroke: { color: fill, width: 2 },
+						...(fill.space === "DeviceCMYK"
+							? {
+									paintState: {
+										overprintMode: 0 as const,
+										fillOverprint: true,
+										strokeOverprint: false,
+									},
+								}
+							: {}),
+					}),
+				],
+			}),
+		)
+		for (const source of [pdf, parsePdf(pdf.serialize())]) {
+			if (reason)
+				await expect(withIllustratorEditing(source)).rejects.toThrow(reason)
+			else {
+				const { native } = extract(
+					serializePdf(await withIllustratorEditing(source)),
+				)
+				expect(native).toContain("%AI9_ColorModel: 1")
+				expect(native).toContain("0.2 0.4 0.6 (Harbor) 0.75 1 Xx")
+				expect(native).toContain("0.2 0.4 0.6 (Harbor) 0.75 1 XX")
+			}
+		}
+	}
+})
+
+it("preserves an empty paragraph only with known hard breaks", async () => {
+	const pdf = createPdfDocument()
+	const frame = {
+		flow: "fixed" as const,
+		width: 74,
+		height: 70,
+		firstBaseline: 10,
+	}
+	pdf.setPages(
+		pdf.page({
+			mediaBox: rectangle(0, 0, 80, 80),
+			content: [
+				pdf.text({
+					font: pdf.standardFont("Helvetica"),
+					size: 10,
+					at: [2, 65],
+					lines: ["A", "", "B"],
+					leading: 14,
+					frame,
+				}),
+			],
+		}),
+	)
+	const parsed = parsePdf(pdf.serialize())
+	for (const source of [pdf, parsed]) {
+		const { native } = extract(
+			serializePdf(
+				await withIllustratorEditing(source, { areaText: () => frame }),
+			),
+		)
+		expect(engine(native)).toContain(
+			Buffer.from("A\r\rB\r", "utf16le").swap16().toString("latin1"),
+		)
+	}
+	await expect(
+		withIllustratorEditing(parsed, {
+			areaText: () => ({ ...frame, flow: "reflow" }),
+		}),
+	).rejects.toThrow(/blank lines/u)
 })

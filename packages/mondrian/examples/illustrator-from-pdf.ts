@@ -84,12 +84,12 @@ if (import.meta.main) {
 		serializePdf(await augmentedGarden()),
 	)
 	await writeFile(
-		join(directory, "M85-augmented-compound.pdf"),
+		join(directory, "M86-compound-paint.pdf"),
 		serializePdf(await withIllustratorEditing(compoundProof())),
 	)
 	for (const [name, artwork] of [
 		["M82-bridged-garden", gardenFromPdf()],
-		["M83-compound", artworkFromPdf(compoundProof())],
+		["compound-artwork", artworkFromPdf(compoundProof())],
 	] as const) {
 		await writeFile(
 			join(directory, name + ".pdf"),

@@ -82,14 +82,13 @@ function shape(
 		...(item.kind === "path" ? (item.subpaths ?? []) : []),
 	]
 	const compound = contours.length > 1
+	// Inside *u ... *U each contour carries its paint. Ending the first
+	// contour with n/N left the compound unpainted in Illustrator 31 (M85).
 	const geometry = contours
-		.map((contour, i) => {
-			const paintOp = i === contours.length - 1 ? op : "n"
-			return [
-				...pathGeometry(contour.points, contour.closed, h),
-				contour.closed ? paintOp : paintOp.toUpperCase(),
-			].join("\r")
-		})
+		.flatMap((contour) => [
+			...pathGeometry(contour.points, contour.closed, h),
+			contour.closed ? op : op.toUpperCase(),
+		])
 		.join("\r")
 	return lines(
 		"0 Ae",

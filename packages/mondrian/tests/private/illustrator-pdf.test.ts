@@ -1,4 +1,7 @@
-import { compileIllustratorPdfAsync } from "../../src/illustrator-browser.ts"
+import {
+	compileIllustratorPdfAsync,
+	withIllustratorEditing as browserEditing,
+} from "../../src/illustrator-browser.ts"
 import { compoundProof } from "../../examples/illustrator-from-pdf.ts"
 import { zstdDecompressSync } from "node:zlib"
 import { expect, it } from "vite-plus/test"
@@ -185,15 +188,72 @@ it("writes point origins, short leading values and escaped live text without a l
 	expect(text).toContain("\x00\\(\x00B\x00\\)\x00\\\\\x00C")
 })
 
-it("writes separate native compound paths with the original fill rules", () => {
-	const { native } = extract(
-		serializePdf(compileIllustratorPdf(artworkFromPdf(compoundProof()))),
+function compoundPaint(native: string) {
+	return [...native.matchAll(/([01]) XR\r\*u\r(.*?)\r\*U\r/gsu)].map(
+		([, rule, body]) => ({
+			rule,
+			operators: body!.split("\r").filter((line) => /^[fFsSbBnN]$/u.test(line)),
+		}),
 	)
-	expect(native.match(/\*u\r/gu)).toHaveLength(2)
-	expect(native.match(/\rn\r/gu)).toHaveLength(2)
-	expect(native.match(/\rb\r\*U\r/gu)).toHaveLength(2)
-	expect(native).toContain("1 XR\r*u\r")
-	expect(native).toContain("0 XR\r*u\r")
+}
+
+it("paints both contours of each compound path in the native M86 document", async () => {
+	const source = compoundProof()
+	const { native } = extract(serializePdf(await withIllustratorEditing(source)))
+	expect(compoundPaint(native)).toEqual([
+		{ rule: "0", operators: ["b", "b"] },
+		{ rule: "1", operators: ["b", "b"] },
+	])
+	expect(native.match(/0\.04 0\.32 0\.31 Xa\r/gu)).toHaveLength(2)
+	expect(native.match(/0\.02 0\.15 0\.16 XA\r/gu)).toHaveLength(2)
+	expect(native.match(/0 J 0 j 2 w 10 M \[\]0 d\r/gu)).toHaveLength(2)
+	const artwork = artworkFromPdf(source)
+	expect(extract(serializePdf(compileIllustratorPdf(artwork))).native).toBe(
+		native,
+	)
+	expect(extract(serializePdf(await browserEditing(source))).native).toBe(
+		native,
+	)
+})
+
+it("retains fill and stroke on first, middle and last contours, including open contours", () => {
+	const contour = (x: number, closed: boolean) => ({
+		closed,
+		points: [
+			{ at: [x, 1] as const },
+			{ at: [x + 1, 2] as const },
+			{ at: [x + 2, 1] as const },
+		],
+	})
+	const path = {
+		kind: "path" as const,
+		...contour(1, false),
+		subpaths: [contour(4, true), contour(7, false)],
+	}
+	const fill = rgb(0, 0.5, 0)
+	const stroke = { color: rgb(0, 0, 1), width: 2 }
+	const { native } = extract(
+		serializePdf(
+			compileIllustratorPdf({
+				artboards: [{ name: "A", width: 20, height: 20 }],
+				layers: [
+					{
+						name: "Paths",
+						items: [
+							{ ...path, fill },
+							{ ...path, stroke },
+							{ ...path, fill, stroke },
+						],
+					},
+				],
+			}),
+		),
+	)
+	expect(compoundPaint(native)).toEqual([
+		{ rule: "0", operators: ["F", "f", "F"] },
+		{ rule: "0", operators: ["S", "s", "S"] },
+		{ rule: "0", operators: ["B", "b", "B"] },
+	])
 })
 
 it("attaches the named builder story without rebuilding it from anonymous PDF operators", async () => {

@@ -24,7 +24,7 @@ vi.mock("@hpcc-js/wasm-zstd", async (original) => {
 	return original()
 })
 
-it("loads the codec only for valid browser exports and reproduces the desktop-tested M67", async () => {
+it("loads the codec only for valid browser exports and reproduces the explicit-baseline garden", async () => {
 	const proof = compileArtworkPdf(garden, { fonts: { ArialMT: "Helvetica" } })
 	const graph = parsePdf(serializePdf(proof))
 	expect(artworkFromPdf(graph).layers).toHaveLength(3)
@@ -47,10 +47,10 @@ it("loads the codec only for valid browser exports and reproduces the desktop-te
 	const [a, b] = await Promise.all([first, dated])
 	const bytes = serializePdf(a)
 	expect(validatePdf(parsePdf(bytes))).toEqual([])
-	// SHA-256 of M67-coastal-package.pdf, independently opened, edited and
-	// saved in Illustrator 31.0.1. Keep this check independent of Node's codec.
+	// M89 explicitly writes the baseline rule. This byte regression is
+	// independent of Node's codec and is not a desktop verification.
 	expect(createHash("sha256").update(bytes).digest("hex")).toBe(
-		"9d47e9401013cde40ccd5964536734705005f370b59cc7006e83b43cb0115197",
+		"b021730f0256c6b00212e3da1621fbb25fabf6cff36303a1baa8ee48b14403f2",
 	)
 	expect(b.id).toEqual(expected.id)
 	expect(b.info).toEqual(expected.info)

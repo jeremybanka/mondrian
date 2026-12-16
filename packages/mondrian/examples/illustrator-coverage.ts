@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
+import { editableCoastalGarden } from "./coastal-garden.ts"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createPdfDocument, rectangle, rgb, serializePdf } from "mondrian.pdf"
-import { compileIllustratorPdf, artworkFromPdf } from "mondrian.pdf/illustrator"
+import {
+	compileIllustratorPdf,
+	artworkFromPdf,
+	withIllustratorEditing,
+} from "mondrian.pdf/illustrator"
 
 export function groupedProof() {
 	const pdf = createPdfDocument()
@@ -62,7 +67,94 @@ export function groupedProof() {
 	})
 }
 
+export function typeProof() {
+	const pdf = createPdfDocument()
+	const sans = pdf.standardFont("Helvetica")
+	const bold = pdf.standardFont("Helvetica-Bold")
+	const serif = pdf.standardFont("Times-Italic")
+	const mono = pdf.standardFont("Courier")
+	const ink = rgb(0.03, 0.28, 0.34)
+	pdf.setPages(
+		pdf.page({
+			mediaBox: rectangle(0, 0, 360, 218),
+			layers: [
+				{
+					name: "Type",
+					content: [
+						pdf.text((t) =>
+							t
+								.font(bold, 24)
+								.fillColor(ink)
+								.moveText(22, 174)
+								.show("Coastal ")
+								.font(serif, 24)
+								.rgbFill(0.75, 0.25, 0.1)
+								.show("garden"),
+						),
+						pdf.text({
+							name: "Fixed",
+							font: sans,
+							size: 15,
+							fill: ink,
+							at: [22, 136],
+							lines: ["Salt and sun", "Wind and rain"],
+							leading: 21,
+							frame: {
+								flow: "fixed",
+								firstBaseline: 16,
+								width: 240,
+								height: 55,
+							},
+						}),
+						pdf.text((t) =>
+							t
+								.font(mono, 16)
+								.fillColor(ink)
+								.moveText(22, 76)
+								.characterSpacing(0.8)
+								.wordSpacing(1.6)
+								.horizontalScale(110)
+								.show("LOW TIDE")
+								.rise(6)
+								.font(sans, 10)
+								.characterSpacing(0)
+								.show(" 2"),
+						),
+						pdf.text((t) =>
+							t
+								.font(bold, 24)
+								.rise(0)
+								.wordSpacing(0)
+								.horizontalScale(100)
+								.renderingMode(1)
+								.strokeColor(ink)
+								.moveText(22, 26)
+								.show("DUNES"),
+						),
+						pdf.text((t) =>
+							t
+								.font(sans, 16)
+								.fillColor(ink)
+								.setTextMatrix(0, 1, -1, 0, 323, 30)
+								.show("North shore"),
+						),
+					],
+				},
+			],
+		}),
+	)
+	return pdf
+}
+
 if (import.meta.main) {
 	const dir = process.argv[2] ?? "."
+	await writeFile(
+		join(dir, "M89-baseline.pdf"),
+		serializePdf(compileIllustratorPdf(editableCoastalGarden)),
+	)
+	await writeFile(
+		join(dir, "M88-type.pdf"),
+		serializePdf(await withIllustratorEditing(typeProof())),
+	)
 	await writeFile(join(dir, "M87-groups.pdf"), serializePdf(groupedProof()))
 }

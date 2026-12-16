@@ -38,7 +38,13 @@ export function drawBuilder(
 	ctx: Context,
 	content: readonly PdfContent[],
 	layer?: PdfOptionalContentGroup,
-	leading = 0,
+	layout = {
+		leading: 0,
+		characterSpacing: 0,
+		wordSpacing: 0,
+		horizontalScale: 100,
+		rise: 0,
+	},
 	forms = 0,
 	depth = 0,
 ) {
@@ -48,7 +54,7 @@ export function drawBuilder(
 		if (record.kind === "optional-content") {
 			if (layer && layer !== record.group)
 				throw new TypeError("Unsupported optional content membership")
-			drawBuilder(ctx, record.content, record.group, leading, forms, depth + 1)
+			drawBuilder(ctx, record.content, record.group, layout, forms, depth + 1)
 			continue
 		}
 		if (record.kind === "group") {
@@ -64,7 +70,7 @@ export function drawBuilder(
 				},
 				record.content,
 				layer,
-				leading,
+				layout,
 				forms,
 				depth + 1,
 			)
@@ -78,7 +84,7 @@ export function drawBuilder(
 					{ ...ctx, matrix },
 					record.content,
 					layer,
-					leading,
+					layout,
 					forms,
 					depth + 1,
 				)
@@ -96,7 +102,7 @@ export function drawBuilder(
 					},
 					record.content,
 					layer,
-					leading,
+					layout,
 					forms + 1,
 					depth + 1,
 				)
@@ -105,7 +111,7 @@ export function drawBuilder(
 		}
 		const state = initialState(ctx.matrix)
 		const authored = record.kind === "text" ? record.authored : undefined
-		if (!authored) state.leading = leading
+		if (!authored) Object.assign(state, layout)
 		const name = itemName(record.kind === "text" ? authored?.name : record.name)
 		let path = new PdfPath()
 		const text = new PdfText(ctx.editing)
@@ -205,22 +211,25 @@ export function drawBuilder(
 				case "rise":
 				case "horizontalScale":
 				case "renderingMode":
-					if (
-						op.op === "renderingMode"
-							? op.mode !== 0
-							: op.value !== (op.op === "horizontalScale" ? 100 : 0)
-					)
-						throw new TypeError(
-							"Unsupported text spacing, rise, scale or rendering mode",
-						)
+					if (op.op === "renderingMode") state.renderingMode = op.mode
+					else state[op.op] = op.value
 					break
 			}
 		}
 		if (path.points.length) throw new TypeError("Unfinished path")
 		if (record.kind === "text") {
-			if (!authored) leading = state.leading
+			if (!authored)
+				layout = {
+					leading: state.leading,
+					characterSpacing: state.characterSpacing ?? 0,
+					wordSpacing: state.wordSpacing ?? 0,
+					rise: state.rise ?? 0,
+					horizontalScale: state.horizontalScale ?? 100,
+				}
 			const frame = authored?.frame
-			const scale = ctx.matrix[0]
+			const scale = Math.sqrt(
+				Math.abs(ctx.matrix[0] * ctx.matrix[3] - ctx.matrix[1] * ctx.matrix[2]),
+			)
 			const options = frame
 				? {
 						areaText: () => ({
@@ -236,5 +245,5 @@ export function drawBuilder(
 			)
 		}
 	}
-	return leading
+	return layout
 }

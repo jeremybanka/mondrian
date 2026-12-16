@@ -3,6 +3,8 @@ export type {
 	ArtworkDocument,
 	ArtworkItem,
 	ArtworkLayer,
+	ArtworkTextRun,
+	ArtworkTextStyle,
 	ArtworkPoint,
 	ArtworkAnchor,
 	ArtworkContour,

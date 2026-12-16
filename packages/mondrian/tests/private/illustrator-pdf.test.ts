@@ -300,3 +300,60 @@ it("keeps nested group boundaries, layer flags and globally unique XML names", a
 		/U\r%_\/ArtDictionary :\r%_\/XMLUID : \(_x32__tiles\)[\s\S]*\/AI11Text :/u,
 	)
 })
+
+it("writes a shared font set, hard paragraphs and character runs in a single editable story", async () => {
+	const { typeProof } = await import("../../examples/illustrator-coverage.ts")
+	const pdf = typeProof()
+	const { native } = extract(serializePdf(await withIllustratorEditing(pdf)))
+	const text = engine(native)
+	expect(native.match(/\/StoryIndex/gu)).toHaveLength(5)
+	expect(native).toContain(
+		"%%DocumentFonts: Arial-BoldMT TimesNewRomanPS-ItalicMT ArialMT CourierNewPSMT",
+	)
+	expect(text.match(/\/CoolTypeFont/gu)).toHaveLength(4)
+	expect(text).toContain(
+		Buffer.from("Salt and sun\rWind and rain\r", "utf16le")
+			.swap16()
+			.toString("latin1"),
+	)
+	expect(text).toContain("/10 << /0 0 /1 16.0 >>")
+	expect(text).toContain("/8 50 ")
+	expect(text).toContain("/8 150 ")
+	expect(text).toContain("/9 6.0 ")
+	expect(text).toContain("/56 false /57 true")
+	expect(text).toContain("/2 [ 0.0 -1.0 1.0 0.0 ")
+	expect(text.match(/\/6 << \/0 1 \/1 24\.0/gu)).toHaveLength(1)
+	const parsed = parsePdf(pdf.serialize())
+	const restored = await withIllustratorEditing(parsed, {
+		areaText: ({ lines }) =>
+			lines.length === 2
+				? { flow: "fixed", firstBaseline: 16, width: 240, height: 55 }
+				: null,
+	})
+	expect(engine(extract(serializePdf(restored)).native)).toBe(text)
+})
+
+it("refuses inexact tracking and singular text transforms", async () => {
+	const pdf = createPdfDocument()
+	const face = pdf.standardFont("Helvetica")
+	for (const [spacing, scale, reason] of [
+		[0.1, 1, /thousandths/u],
+		[0, 0, /Singular/u],
+	] as const) {
+		pdf.setPages(
+			pdf.page({
+				mediaBox: rectangle(0, 0, 90, 90),
+				content: [
+					pdf.text((t) =>
+						t
+							.font(face, 12)
+							.setTextMatrix(scale, 0, 0, 1, 10, 20)
+							.characterSpacing(spacing)
+							.show("A"),
+					),
+				],
+			}),
+		)
+		await expect(withIllustratorEditing(pdf)).rejects.toThrow(reason)
+	}
+})

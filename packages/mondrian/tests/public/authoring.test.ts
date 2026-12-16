@@ -423,10 +423,10 @@ it("checks editing boundaries, partial Form clips and unsupported callback text"
 	expect(validatePdf(pdf.compile())).toEqual([])
 	expect(() =>
 		draw(pdf.text((t) => t.font(font, 12).rise(2).show("Hi"))),
-	).toThrow(/rise/u)
+	).not.toThrow()
 	expect(() =>
 		draw(pdf.text((t) => t.font(font, 12).renderingMode(1).show("Hi"))),
-	).toThrow(/rendering mode/u)
+	).not.toThrow()
 	expect(() => draw(pdf.graphics((g) => g.moveTo(1, 2)))).toThrow(/Unfinished/u)
 })
 

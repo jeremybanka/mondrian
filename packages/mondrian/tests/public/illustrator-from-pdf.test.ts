@@ -338,7 +338,7 @@ it.each([
 	["2 0 0 1 0 0 cm 0 0 2 2 re S", "nonuniform"],
 	["[4 1] 0 d 0 0 2 2 re S", "dash"],
 	["0 w 0 0 2 2 re S", "hairlines"],
-	["BT 2 Tr ET", "rendering mode"],
+	["BT 4 Tr ET", "rendering mode"],
 	["BT [(a) 9] TJ ET", "no font"],
 	["Q", "Unmatched"],
 	["ET", "Expected BT"],
@@ -363,7 +363,7 @@ it.each([
 	expect(() => artworkFromPdf(raw(input))).toThrow(message)
 })
 
-it("rejects clipped forms and text without an axis-aligned editable equivalent", () => {
+it("rejects clipped forms and preserves rotated point text", () => {
 	const pdf = createPdfDocument()
 	const face = pdf.standardFont("Helvetica")
 	const clipped = pdf.form({
@@ -379,7 +379,9 @@ it("rejects clipped forms and text without an axis-aligned editable equivalent",
 			content: [pdf.transform([0, 1, -1, 0, 60, 10], [label])],
 		}),
 	)
-	expect(() => artworkFromPdf(pdf)).toThrow(/Rotated/u)
+	expect(artworkFromPdf(pdf).layers[0]!.items[0]).toMatchObject({
+		transform: [0, 1, -1, 0],
+	})
 })
 
 it("preserves explicit leading when a single line is known to be an area frame", () => {
@@ -470,7 +472,10 @@ it("decodes adjacent hex and literal runs, repeated lines and explicit text matr
 		},
 	])
 	const mixed = pageWith(["BT /F 10 Tf (A) Tj 1 g (B) Tj ET"], { font: {} })
-	expect(() => artworkFromPdf(mixed)).toThrow(/Mixed text runs/u)
+	expect(artworkFromPdf(mixed).layers[0]!.items[0]).toMatchObject({
+		text: "AB",
+		runs: [{ length: 1 }, { length: 1 }],
+	})
 })
 
 it("requires an explicit installed face for subset fonts and refuses custom encodings", () => {

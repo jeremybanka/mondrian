@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-import type { ArtworkDocument, ArtworkItem, ArtworkPoint } from "./artwork.ts"
+import type {
+	ArtworkDocument,
+	ArtworkItem,
+	ArtworkPoint,
+	ArtworkTextRun,
+	ArtworkTextStyle,
+} from "./artwork.ts"
 import type { PdfRgbColor } from "../color.ts"
 import { concat, identity, type Matrix } from "./pdf-path.ts"
 
@@ -26,15 +32,34 @@ export interface PdfArtworkOptions {
 	> | null
 }
 
-export interface TextState {
+type MutableStyle = {
+	-readonly [K in keyof ArtworkTextStyle]: ArtworkTextStyle[K]
+}
+export interface TextState extends Pick<
+	MutableStyle,
+	| "characterSpacing"
+	| "wordSpacing"
+	| "rise"
+	| "horizontalScale"
+	| "renderingMode"
+> {
 	font?: string
 	size: number
 	leading: number
 	fill: PdfRgbColor
+	stroke: PdfRgbColor
+	width: number
+	cap: string
+	join: number
+	miter: number
+	dashed: boolean
 	matrix: Matrix
 }
 
 interface Line {
+	style: ArtworkTextStyle
+	runs: ArtworkTextRun[]
+	transform: readonly [number, number, number, number]
 	font: string
 	size: number
 	at: ArtworkPoint
@@ -74,38 +99,66 @@ export class PdfText {
 	show(bytes: Uint8Array, state: TextState) {
 		if (!state.font) throw new TypeError("Text has no font")
 		const [a, b, c, d, x, y] = concat(state.matrix, this.matrix)
-		if (a <= 0 || b !== 0 || c !== 0 || a !== d)
-			throw new TypeError(
-				"Rotated, reflected or nonuniform text cannot be represented",
-			)
+		const scale = Math.sqrt(Math.abs(a * d - b * c))
+		if (!scale) throw new TypeError("Singular text transform")
+		const transform = [a / scale, b / scale, c / scale, d / scale] as const
 		const last = this.lines.at(-1)
-		const size = state.size * a
+		const size = state.size * scale
+		const stroked = state.renderingMode === 1 || state.renderingMode === 2
+		if (
+			stroked &&
+			(state.width !== 1 ||
+				state.cap !== "butt" ||
+				state.join !== 0 ||
+				state.miter !== 10 ||
+				state.dashed ||
+				this.matrix[0] !== 1 ||
+				this.matrix[1] !== 0 ||
+				this.matrix[2] !== 0 ||
+				this.matrix[3] !== 1 ||
+				scale !== 1 ||
+				(state.horizontalScale && state.horizontalScale !== 100))
+		)
+			throw new TypeError("Unsupported transformed or non-default text stroke")
+		const style: ArtworkTextStyle = {
+			font: state.font,
+			size,
+			fill: state.fill,
+			...(state.characterSpacing
+				? { characterSpacing: state.characterSpacing * scale }
+				: {}),
+			...(state.wordSpacing ? { wordSpacing: state.wordSpacing * scale } : {}),
+			...(state.rise ? { rise: state.rise * scale } : {}),
+			...(state.horizontalScale !== undefined && state.horizontalScale !== 100
+				? { horizontalScale: state.horizontalScale }
+				: {}),
+			...(state.renderingMode ? { renderingMode: state.renderingMode } : {}),
+			...(stroked ? { strokeColor: state.stroke } : {}),
+		}
 		const text = winAnsi.decode(bytes)
 		if (
 			this.editing &&
 			bytes.some((b) => b < 32 || [127, 129, 141, 143, 144, 157].includes(b))
 		)
 			throw new TypeError("Unsupported WinAnsi control or undefined character")
-		const same =
-			last &&
-			last.font === state.font &&
-			last.size === size &&
-			last.fill.components.every((n, i) => n === state.fill.components[i])
+		const run = { ...style, length: text.length }
 		if (last && !this.positioned) {
-			if (!same)
-				throw new TypeError("Mixed text runs require an explicit position")
+			if (text.length) last.runs.push(run)
 			last.text += text
 			return
 		}
-		const leading = state.leading * a
+		const leading = state.leading * scale
 		const join =
 			this.next &&
-			same &&
 			last &&
 			leading > 0 &&
-			last.at[0] === x &&
-			Math.abs(last.at[1] - y - leading) < 1e-7
+			transform.every((v, i) => v === last.transform[i]) &&
+			Math.abs(last.at[0] - x - leading * transform[2]) < 1e-7 &&
+			Math.abs(last.at[1] - y - leading * transform[3]) < 1e-7
 		this.lines.push({
+			style,
+			transform,
+			runs: text.length ? [run] : [],
 			font: state.font,
 			size,
 			at: [x, y],
@@ -151,14 +204,43 @@ export class PdfText {
 				if (lines.some((line) => !line.trim()))
 					throw new TypeError("Editable text cannot preserve blank lines")
 			}
+			function appearance(part: Line[]) {
+				const start = part[0]!
+				const runs = part.flatMap((line, i) =>
+					line.runs.map((run, j) => ({
+						...run,
+						length:
+							run.length +
+							Number(i < part.length - 1 && j === line.runs.length - 1),
+					})),
+				)
+				const { transform, style } = start
+				const mixed = runs.some(
+					(run) =>
+						run.font !== style.font ||
+						run.size !== style.size ||
+						run.fill.components.some(
+							(c, i) => c !== style.fill.components[i],
+						) ||
+						run.strokeColor !== style.strokeColor ||
+						run.renderingMode !== style.renderingMode ||
+						run.horizontalScale !== style.horizontalScale ||
+						run.rise !== style.rise ||
+						run.wordSpacing !== style.wordSpacing ||
+						run.characterSpacing !== style.characterSpacing,
+				)
+				return {
+					...style,
+					...(mixed ? { runs } : {}),
+					...(transform.some((v, i) => v !== identity[i]) ? { transform } : {}),
+				}
+			}
 			if (frame) {
 				emit({
 					...frame,
 					kind: "areaText",
 					at,
-					font,
-					size,
-					fill,
+					...appearance(group),
 					lines,
 					leading,
 				})
@@ -168,9 +250,7 @@ export class PdfText {
 						emit({
 							kind: "pointText",
 							at: line.at,
-							font,
-							size,
-							fill,
+							...appearance([line]),
 							text: line.text,
 						})
 			}

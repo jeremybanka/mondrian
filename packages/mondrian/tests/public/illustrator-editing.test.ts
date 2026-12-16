@@ -196,7 +196,7 @@ it("requires declared paragraph intent and honors authoring hints before the cal
 	const labels = await withIllustratorEditing(parsed, { areaText: () => null })
 	expect(serializePdf(labels)).not.toEqual(serializePdf(restored))
 	set({ ...frame, flow: "fixed" })
-	await expect(withIllustratorEditing(pdf)).rejects.toThrow(/reflow/u)
+	expect(validatePdf(await withIllustratorEditing(pdf))).toEqual([])
 })
 
 it("fails before returning partial artwork or changing unsupported input", async () => {
@@ -220,10 +220,8 @@ it("fails before returning partial artwork or changing unsupported input", async
 		text: "A",
 	})
 	pdf.setPages(pdf.page({ mediaBox, content: [label] }))
-	await expect(withIllustratorEditing(pdf)).rejects.toThrow(/ArialMT/u)
-	await expect(withIllustratorEditing(pdf.compile())).rejects.toThrow(
-		/Helvetica/u,
-	)
+	expect(validatePdf(await withIllustratorEditing(pdf))).toEqual([])
+	expect(validatePdf(await withIllustratorEditing(pdf.compile()))).toEqual([])
 	const old = createPdfDocument({ version: "1.2" })
 	old.setPages(old.page({ mediaBox }))
 	await expect(withIllustratorEditing(old)).rejects.toThrow(/1.3/u)

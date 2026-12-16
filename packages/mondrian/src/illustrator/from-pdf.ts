@@ -177,13 +177,13 @@ export function readArtwork(
 		}
 		for (const page of pages) {
 			const ctx = beginPage(page.mediaBox, page.rotation)
-			const leading = drawBuilder(ctx, page.content)
+			const layout = drawBuilder(ctx, page.content)
 			for (const layer of page.layers)
 				drawBuilder(
 					ctx,
 					layer.content,
 					plan.byName.get(layer.name)!.group,
-					leading,
+					layout,
 				)
 		}
 		return finish()

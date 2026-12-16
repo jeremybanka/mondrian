@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { textString } from "../objects.ts"
-import type { ArtworkItem } from "./artwork.ts"
+import { installedName, proofFonts } from "./fonts.ts"
+import type { ArtworkItem, ArtworkTextStyle } from "./artwork.ts"
 import { formatPdfNumber as point } from "../syntax.ts"
 import { lines, uuid } from "./native-format.ts"
 
@@ -67,11 +68,10 @@ const paint = (components: readonly number[]) =>
 	)
 
 function storyOf(frame: TextFrame) {
-	if (frame.font !== "ArialMT")
-		throw new TypeError("Editable Illustrator text requires ArialMT")
-	if (frame.kind === "areaText" && frame.flow !== "reflow")
-		throw new TypeError("Editable Illustrator area text requires reflow")
-	const text = frame.kind === "areaText" ? frame.lines.join(" ") : frame.text
+	const text =
+		frame.kind === "areaText"
+			? frame.lines.join(frame.flow === "fixed" ? "\r" : " ")
+			: frame.text
 	if (!text.trim())
 		throw new TypeError("Editable Illustrator text must be nonempty")
 	return text + "\r"
@@ -92,18 +92,35 @@ function corners(
 		[r, b],
 	] as const
 }
-const identity = ["1.0", "0.0", "0.0", "1.0", "0.0", "0.0"]
+function textMatrix(frame: TextFrame, x: number, y: number) {
+	const [a, b, c, d] = frame.transform ?? [1, 0, 0, 1]
+	// Conjugate the linear part by the Y flip, holding the baseline fixed.
+	return [a, -b, -c, d, x - a * x + c * y, y + b * x - d * y].map(real)
+}
+function boundary(
+	frame: Extract<TextFrame, { kind: "areaText" }>,
+	height: number,
+) {
+	const [a, b, c, d] = frame.transform ?? [1, 0, 0, 1]
+	const [x, y] = frame.at
+	return corners(frame, height).map(([u, v]) => {
+		const dx = u - x,
+			dy = height - v - y
+		return [x + a * dx + c * dy, y - height + b * dx + d * dy] as const
+	})
+}
 // The text engine uses canvas coordinates with Y down. The editable path
 // below is relative to the artboard's top left with Y up.
 function geometry(frame: TextFrame, index: number, w: number, h: number) {
 	const ox = 8191 - w / 2,
 		oy = 8191 - h / 2
 	const key = id("frame/" + index)
+	const matrix = textMatrix(frame, ox + frame.at[0], oy + h - frame.at[1])
 	if (frame.kind === "pointText")
 		return fields(
 			[97, key],
 			[0, [real(ox + frame.at[0]), real(oy + h - frame.at[1])]],
-			[2, fields([2, identity])],
+			[2, fields([2, matrix])],
 		)
 	const pts = corners(frame, h)
 	const chain = pts
@@ -113,7 +130,16 @@ function geometry(frame: TextFrame, index: number, w: number, h: number) {
 	return fields(
 		[97, key],
 		[1, fields([0, chain])],
-		[2, fields([0, "1"], [2, identity], [7, "18.0"], [8, "18.0"])],
+		[
+			2,
+			fields(
+				[0, "1"],
+				[2, matrix],
+				[7, "18.0"],
+				[8, "18.0"],
+				[10, fields([0, "0"], [1, real(frame.firstBaseline)])],
+			),
+		],
 	)
 }
 export function textFrame(
@@ -131,8 +157,8 @@ export function textFrame(
 					"1 Ap",
 					"4 As",
 					...style,
-					...corners(frame, height).map(
-						([x, y], i) => point(x) + " " + point(-y) + (i ? " L" : " m"),
+					...boundary(frame, height).map(
+						([x, y], i) => point(x) + " " + point(y) + (i ? " L" : " m"),
 					),
 					"n",
 					"X+",
@@ -165,41 +191,107 @@ const leading = (f: TextFrame) =>
 
 // One unthreaded frame per story. No glyph cache or explicit soft breaks.
 // Illustrator composes the paragraph on open using the installed font.
-function storyData(frame: TextFrame, index: number) {
+export function fontNames(frames: readonly TextFrame[]) {
+	const fonts = new Set<string>()
+	for (const frame of frames)
+		for (const style of [frame, ...(frame.runs ?? [])]) {
+			const name = installedName(style.font)
+			if (!Object.hasOwn(proofFonts, name))
+				throw new TypeError("Unsupported editable font " + style.font)
+			fonts.add(name)
+		}
+	return [...fonts]
+}
+
+function storyData(
+	frame: TextFrame,
+	index: number,
+	fonts: Map<string, number>,
+) {
 	const story = storyOf(frame)
-	const fill = paint(frame.fill.components)
-	function run(style: Dict) {
-		return fields([
-			0,
-			[fields([0, fields([0, style])], [1, String(story.length)])],
-		])
+	function run(style: Dict, length: number) {
+		return fields([0, fields([0, style])], [1, String(length)])
 	}
-	const paragraph = fields(
-		[97, id("paragraph-run/" + index)],
-		[0, utf("")],
-		[5, fields([0, "0"], [33, "0"], [35, "0"])],
-		[6, "0"],
-	)
-	const character = fields(
-		[97, id("character-run/" + index)],
-		[0, utf("")],
-		[5, "0"],
-		[
-			6,
-			fields(
-				[0, "0"],
-				[1, real(frame.size)],
-				[4, "false"],
-				[5, real(leading(frame))],
-				[53, fill],
-				[92, "0.0"],
+	const paragraphs = story
+		.slice(0, -1)
+		.split("\r")
+		.map((text, i) =>
+			run(
+				fields(
+					[97, id("paragraph-run/" + index + "/" + i)],
+					[0, utf("")],
+					[5, fields([0, "0"], [33, "0"], [35, "0"])],
+					[6, "0"],
+				),
+				text.length + 1,
 			),
-		],
-	)
+		)
+	const characters: Dict[] = []
+	function character(style: ArtworkTextStyle, length: number, spacing: number) {
+		const tracking = (spacing * 1000) / style.size
+		if (
+			Math.abs(tracking - Math.round(tracking)) > 1e-7 ||
+			Math.abs(tracking) > 10000
+		)
+			throw new TypeError(
+				"Text spacing must be representable as whole thousandths of an em",
+			)
+		const features = fields(
+			[0, String(fonts.get(installedName(style.font))!)],
+			[1, real(style.size)],
+			[4, "false"],
+			[5, real(leading(frame))],
+			[53, paint(style.fill.components)],
+			[92, "0.0"],
+		)
+		if (style.horizontalScale !== undefined)
+			features.set(6, real(style.horizontalScale / 100))
+		if (tracking) features.set(8, String(Math.round(tracking)))
+		if (style.rise) features.set(9, real(style.rise))
+		if (style.renderingMode) {
+			features.set(56, String(style.renderingMode === 2))
+			features.set(57, String(!!style.strokeColor))
+			if (style.strokeColor) {
+				features.set(54, paint(style.strokeColor.components))
+				features.set(63, "1.0")
+			}
+		}
+		characters.push(
+			run(
+				fields(
+					[97, id("character-run/" + index + "/" + characters.length)],
+					[0, utf("")],
+					[5, "0"],
+					[6, features],
+				),
+				length,
+			),
+		)
+	}
+	let start = 0
+	for (const style of frame.runs ?? [{ ...frame, length: story.length - 1 }]) {
+		const end = start + style.length
+		const spacing = style.characterSpacing ?? 0
+		// PDF Tw affects only literal spaces. Split the style, never the story.
+		while (start < end) {
+			const space = story[start] === " "
+			let stop = end
+			if (style.wordSpacing) {
+				stop = start + 1
+				while (stop < end && (story[stop] === " ") === space) stop++
+			}
+			character(
+				style,
+				stop - start + Number(stop === story.length - 1),
+				spacing + (space ? (style.wordSpacing ?? 0) : 0),
+			)
+			start = stop
+		}
+	}
 	const content = fields(
 		[0, utf(story)],
-		[5, run(paragraph)],
-		[6, run(character)],
+		[5, fields([0, paragraphs])],
+		[6, fields([0, characters])],
 		[10, fields([0, "4"], [2, "true"])],
 	)
 	const link = fields([4, version], [0, [ref(index)]])
@@ -211,10 +303,22 @@ export function textDocument(
 	height: number,
 ) {
 	const frame = frames[0]!
-	const font = fields(
-		[99, "/CoolTypeFont"],
-		[97, id(frame.font)],
-		[0, fields([0, utf(frame.font)], [2, "1"])],
+	const fonts = new Map(fontNames(frames).map((name, i) => [name, i]))
+	const fontSet = fields(
+		[
+			0,
+			[...fonts.keys()].map((name) =>
+				fields([
+					0,
+					fields(
+						[99, "/CoolTypeFont"],
+						[97, id(name)],
+						[0, fields([0, utf(name)], [2, "1"])],
+					),
+				]),
+			),
+		],
+		[1, [ref(0)]],
 	)
 	const fill = paint(frame.fill.components)
 	const normalChar = fields(
@@ -243,7 +347,7 @@ export function textDocument(
 		[35, "0"],
 	)
 	const resources = fields(
-		[1, resource(font)],
+		[1, fontSet],
 		[
 			5,
 			resource(
@@ -289,7 +393,7 @@ export function textDocument(
 	const document = fields(
 		[4, version],
 		[0, settings],
-		[1, frames.map(storyData)],
+		[1, frames.map((it, i) => storyData(it, i, fonts))],
 		[2, normalChar],
 		[3, normalPara],
 	)

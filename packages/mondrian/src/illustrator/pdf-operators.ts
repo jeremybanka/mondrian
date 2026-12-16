@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { installedFonts, installedName } from "./fonts.ts"
 import { rgb } from "../color.ts"
 import {
 	pdfDictionaryEntries,
@@ -80,13 +81,13 @@ function fontName(ctx: Context, font: Value) {
 	if (!name) throw new TypeError("Missing BaseFont")
 	if (
 		ctx.editing &&
-		(name !== "Helvetica" ||
+		(!Object.hasOwn(installedFonts, name) ||
 			pdfValueName(ctx.field(font, "Subtype")) !== "Type1" ||
 			ctx.field(font, "Widths") ||
 			ctx.field(font, "FontDescriptor"))
 	)
 		throw new TypeError(
-			"Editable PDF text requires standard Helvetica without custom metrics",
+			"Editable PDF text requires a standard WinAnsi face without custom metrics",
 		)
 	return mappedFont(name, ctx.options)
 }
@@ -95,7 +96,7 @@ export function mappedFont(name: string, options: PdfArtworkOptions) {
 	if (fonts && Object.hasOwn(fonts, name)) return fonts[name]!
 	if (/^[A-Z]{6}\+/u.test(name))
 		throw new TypeError("Map the subset font " + name + " to an installed face")
-	return name === "Helvetica" ? "ArialMT" : name
+	return installedName(name)
 }
 
 function checkPaint(ctx: Context, resource: Value) {
@@ -497,10 +498,21 @@ export function drawContent(
 				case "Ts":
 				case "Tr":
 				case "Tz":
-					if (n(0) !== (op === "Tz" ? 100 : 0))
-						throw new TypeError(
-							"Unsupported text spacing, rise, scale or rendering mode",
-						)
+					if (op === "Tr") {
+						if (![0, 1, 2, 3].includes(n(0)))
+							throw new TypeError("Unsupported text rendering mode")
+						state.renderingMode = n(0) as 0 | 1 | 2 | 3
+					} else
+						state[
+							(
+								{
+									Tc: "characterSpacing",
+									Tw: "wordSpacing",
+									Ts: "rise",
+									Tz: "horizontalScale",
+								} as const
+							)[op]
+						] = n(0)
 					break
 				default:
 					throw new TypeError("Unsupported PDF operator")

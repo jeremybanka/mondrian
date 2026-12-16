@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import type { ArtworkDocument } from "./artwork.ts"
+import type { ArtworkDocument, ArtworkItem } from "./artwork.ts"
 import { validateArtwork } from "./artwork.ts"
 
 export interface IllustratorScriptOptions {
@@ -266,6 +266,21 @@ export function serializeIllustratorScript(
 	)
 		throw new TypeError("Expected fallback PostScript font names")
 	validateArtwork(document)
+	function check(item: ArtworkItem) {
+		if (item.kind === "group") item.items.forEach(check)
+		if (
+			(item.kind === "pointText" || item.kind === "areaText") &&
+			(item.runs ||
+				item.transform ||
+				item.renderingMode ||
+				item.wordSpacing ||
+				item.characterSpacing ||
+				item.horizontalScale ||
+				item.rise)
+		)
+			throw new TypeError("Advanced text styles require editable PDF output")
+	}
+	for (const layer of document.layers) layer.items.forEach(check)
 	// A custom toJSON can change the values the interpreter will receive.
 	const data = JSON.stringify(document, artworkFields, 2)
 	validateArtwork(JSON.parse(data))

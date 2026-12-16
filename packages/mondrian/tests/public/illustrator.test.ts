@@ -252,8 +252,8 @@ it("rejects unsupported editable artwork instead of silently flattening it", () 
 	).toThrow(/one artboard/u)
 	expect(() =>
 		compileIllustratorPdf(single({ ...frame, flow: "fixed" })),
-	).toThrow(/reflow/u)
-	expect(() => compileIllustratorPdf(single(copy))).toThrow(/ArialMT/u)
+	).not.toThrow()
+	expect(() => compileIllustratorPdf(single(copy))).not.toThrow()
 	expect(() =>
 		compileIllustratorPdf(single({ ...frame, name: "A\nB" })),
 	).toThrow(/name/u)

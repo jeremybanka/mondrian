@@ -20,11 +20,29 @@ type Flow =
 			readonly fitFallback?: boolean
 	  }
 
-interface TypeStyle {
+export interface ArtworkTextStyle {
 	/** Illustrator PostScript name. Bind it explicitly to a PDF face for PDF output. */
 	readonly font: string
 	readonly size: number
 	readonly fill: PdfRgbColor
+	/** Added space after each character and space, in points. */
+	readonly characterSpacing?: number
+	readonly wordSpacing?: number
+	readonly horizontalScale?: number
+	readonly rise?: number
+	/** 0 fill, 1 stroke, 2 both, 3 invisible. */
+	readonly renderingMode?: 0 | 1 | 2 | 3
+	readonly strokeColor?: PdfRgbColor
+}
+export interface ArtworkTextRun extends ArtworkTextStyle {
+	/** UTF-16 length, counting one separator between lines. */
+	readonly length: number
+}
+interface TypeStyle extends ArtworkTextStyle {
+	/** Optional complete style runs covering the story, excluding its final return. */
+	readonly runs?: readonly ArtworkTextRun[]
+	/** Linear transform around the first baseline origin, in PDF coordinates. */
+	readonly transform?: readonly [number, number, number, number]
 	/** First baseline. */
 	readonly at: ArtworkPoint
 }
@@ -142,6 +160,25 @@ function validateContour(item: ArtworkContour, path: string) {
 	}
 }
 
+function validateStyle(style: ArtworkTextStyle, path: string) {
+	label(style.font, path + ".font")
+	positive(style.size, path + ".size")
+	color(style.fill, path + ".fill")
+	if (style.strokeColor) color(style.strokeColor, path + ".strokeColor")
+	for (const key of ["rise", "characterSpacing", "wordSpacing"] as const)
+		if (style[key] !== undefined)
+			check(Number.isFinite(style[key]), path + "." + key, "a finite number")
+	if (style.horizontalScale !== undefined)
+		positive(style.horizontalScale, path + ".horizontalScale")
+	const mode = style.renderingMode ?? 0
+	check(
+		[0, 1, 2, 3].includes(mode) &&
+			(mode === 1 || mode === 2) === !!style.strokeColor,
+		path,
+		"a valid rendering mode and matching stroke color",
+	)
+}
+
 function validateItem(item: ArtworkItem, path: string, depth: number) {
 	check(depth < 64, path, "fewer than 64 nested groups")
 	check(item !== null && typeof item === "object", path, "an artwork item")
@@ -156,9 +193,17 @@ function validateItem(item: ArtworkItem, path: string, depth: number) {
 		case "areaText":
 		case "pointText": {
 			point(item.at, path + ".at")
-			label(item.font, path + ".font")
-			positive(item.size, path + ".size")
-			color(item.fill, path + ".fill")
+			validateStyle(item, path)
+			if (item.transform) {
+				const [a, b, c, d] = item.transform
+				check(
+					item.transform.length === 4 &&
+						item.transform.every(Number.isFinite) &&
+						Math.abs(a * d - b * c) > 1e-10,
+					path + ".transform",
+					"an invertible text transform",
+				)
+			}
 			const lines = item.kind === "pointText" ? [item.text] : item.lines
 			check(
 				Array.isArray(lines) &&
@@ -172,6 +217,19 @@ function validateItem(item: ArtworkItem, path: string, depth: number) {
 				path,
 				"individual text lines without line breaks or NUL",
 			)
+			if (item.runs) {
+				let count = 0
+				for (const [i, run] of entries(item.runs, path + ".runs", 1)) {
+					validateStyle(run, path + ".runs[" + i + "]")
+					check(
+						Number.isSafeInteger(run.length) && run.length > 0,
+						path,
+						"positive run lengths",
+					)
+					count += run.length
+				}
+				check(count === lines.join(" ").length, path, "runs covering all text")
+			}
 			if (item.kind === "areaText") {
 				check(
 					item.flow === "reflow" || item.flow === "fixed",

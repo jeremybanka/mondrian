@@ -7,7 +7,12 @@ import type {
 } from "./artwork.ts"
 import { formatPdfNumber as num } from "../syntax.ts"
 import { lines, uuid } from "./native-format.ts"
-import { textFrame, textDocument, type TextFrame } from "./native-text.ts"
+import {
+	fontNames,
+	textFrame,
+	textDocument,
+	type TextFrame,
+} from "./native-text.ts"
 function literal(label: string) {
 	if (!/^[ -~]+$/u.test(label))
 		throw new TypeError("Illustrator artboard names require printable ASCII")
@@ -281,7 +286,7 @@ export function nativeArtwork(art: ArtworkDocument, modified: Date) {
 		"%%EndComments",
 	]
 	const meta = lines(...header)
-	const fonts = [...new Set(frames.map((it) => it.font))].join(" ")
+	const fonts = fontNames(frames).join(" ")
 	if (fonts)
 		header.splice(
 			header.indexOf("%AI5_FileFormat 14.0"),

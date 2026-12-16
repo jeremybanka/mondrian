@@ -18,6 +18,7 @@ import {
 import { serializePdf } from "../serialize.ts"
 import { compileArtworkPdf } from "./pdf.ts"
 import type { ArtworkDocument } from "./artwork.ts"
+import { proofFonts } from "./fonts.ts"
 import { nativeArtwork } from "./native-art.ts"
 
 export interface IllustratorPdfOptions {
@@ -32,7 +33,7 @@ export function prepareIllustratorPdf(
 	artwork: ArtworkDocument,
 	options: IllustratorPdfOptions,
 ) {
-	const pdf = compileArtworkPdf(artwork, { fonts: { ArialMT: "Helvetica" } })
+	const pdf = compileArtworkPdf(artwork, { fonts: proofFonts })
 	return {
 		pdf,
 		title: artwork.artboards[0]!.name,

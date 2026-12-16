@@ -85,3 +85,12 @@ it("renders two visible tiles and a caption with the third tile hidden", async (
 		visualArtifactOptions,
 	)
 })
+
+it("keeps the public type specimen with mixed runs, two paragraphs and rotated type", async () => {
+	const { typeProof } =
+		await import("../../../examples/illustrator-coverage.ts")
+	const pdf = typeProof()
+	await expect(
+		serializePdf(await withIllustratorEditing(pdf)),
+	).toMatchPdfArtifact("illustrator-type", visualArtifactOptions)
+})

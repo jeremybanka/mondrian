@@ -2,7 +2,11 @@
 import type { PdfContent, PdfFont, StandardFontName } from "../content.ts"
 import { createPdfDocument, rectangle } from "../document-builder.ts"
 import type { PdfDocument } from "../objects.ts"
-import type { ArtworkDocument, ArtworkItem } from "./artwork.ts"
+import type {
+	ArtworkDocument,
+	ArtworkItem,
+	ArtworkTextStyle,
+} from "./artwork.ts"
 import { validateArtwork } from "./artwork.ts"
 
 export interface ArtworkPdfOptions {
@@ -23,30 +27,71 @@ export function compileArtworkPdf(
 	function lower(item: ArtworkItem): PdfContent[] {
 		if (item.kind === "group") return item.items.flatMap(lower)
 		if (item.kind === "pointText" || item.kind === "areaText") {
-			const face =
-				options.fonts && Object.hasOwn(options.fonts, item.font)
-					? options.fonts[item.font]!
-					: item.font
-			let font = fonts.get(face)
-			if (!font) {
-				font = pdf.standardFont(face as StandardFontName)
-				fonts.set(face, font)
-			}
-			return [
-				pdf.text((t) => {
-					t.font(font, item.size)
-						.fillColor(item.fill)
-						.moveText(...item.at)
-					if (item.kind === "pointText") t.show(item.text)
-					else {
-						t.leading(item.leading)
-						item.lines.forEach((line, i) => {
-							if (i) t.nextLine()
-							t.show(line)
-						})
+			const content = pdf.text((t) => {
+				const apply = (style: ArtworkTextStyle) => {
+					const face =
+						options.fonts && Object.hasOwn(options.fonts, style.font)
+							? options.fonts[style.font]!
+							: style.font
+					let font = fonts.get(face)
+					if (!font) {
+						font = pdf.standardFont(face as StandardFontName)
+						fonts.set(face, font)
 					}
-				}),
-			]
+					t.font(font, style.size).fillColor(style.fill)
+					if (style.strokeColor) t.strokeColor(style.strokeColor)
+					if (item.runs || style.characterSpacing)
+						t.characterSpacing(style.characterSpacing ?? 0)
+					if (item.runs || style.wordSpacing)
+						t.wordSpacing(style.wordSpacing ?? 0)
+					if (item.runs || style.rise) t.rise(style.rise ?? 0)
+					if (item.runs || style.horizontalScale)
+						t.horizontalScale(style.horizontalScale ?? 100)
+					if (item.runs || style.renderingMode)
+						t.renderingMode(style.renderingMode ?? 0)
+				}
+				apply(item.runs?.[0] ?? item)
+				if (item.transform) t.setTextMatrix(...item.transform, ...item.at)
+				else t.moveText(...item.at)
+				if (item.kind === "areaText") t.leading(item.leading)
+				const lines = item.kind === "pointText" ? [item.text] : item.lines
+				let offset = 0,
+					runIndex = 0,
+					runStart = 0
+				for (const [i, line] of lines.entries()) {
+					if (i) {
+						t.nextLine()
+						offset++
+					}
+					if (!item.runs) {
+						t.show(line)
+						continue
+					}
+					let pos = 0
+					while (pos < line.length) {
+						while (runStart + item.runs[runIndex]!.length <= offset) {
+							runStart += item.runs[runIndex++]!.length
+							apply(item.runs[runIndex]!)
+						}
+						const n = Math.min(
+							line.length - pos,
+							runStart + item.runs[runIndex]!.length - offset,
+						)
+						t.show(line.slice(pos, pos + n))
+						pos += n
+						offset += n
+					}
+				}
+			})
+			// Callback layout survives ET in the semantic PDF builder. Scope
+			// non-default spacing so the next independent label starts clean.
+			return item.runs ||
+				item.characterSpacing ||
+				item.wordSpacing ||
+				item.horizontalScale ||
+				item.rise
+				? [pdf.group({ content: [content] })]
+				: [content]
 		}
 		return [item.kind === "rectangle" ? pdf.rectangle(item) : pdf.path(item)]
 	}

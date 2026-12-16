@@ -77,19 +77,22 @@ export function compileArtworkPdf(
 				if (item.kind === "rectangle")
 					g.rectangle(...item.at, item.width, item.height)
 				else {
-					const points = item.points
-					const first = points[0]!,
-						last = points[points.length - 1]!
-					g.moveTo(...first.at)
-					for (let i = 1; i < points.length; i++)
-						segment(g, points[i - 1]!, points[i]!)
-					if (item.closed) {
-						if (last.outgoing || first.incoming) segment(g, last, first)
-						g.closePath()
+					for (const contour of [item, ...(item.subpaths ?? [])]) {
+						const points = contour.points
+						const first = points[0]!,
+							last = points[points.length - 1]!
+						g.moveTo(...first.at)
+						for (let i = 1; i < points.length; i++)
+							segment(g, points[i - 1]!, points[i]!)
+						if (contour.closed) {
+							if (last.outgoing || first.incoming) segment(g, last, first)
+							g.closePath()
+						}
 					}
 				}
-				if (item.fill && item.stroke) g.fillAndStroke()
-				else if (item.fill) g.fill()
+				const rule = item.kind === "path" ? item.fillRule : undefined
+				if (item.fill && item.stroke) g.fillAndStroke(rule)
+				else if (item.fill) g.fill(rule)
 				else g.stroke()
 			}),
 		]

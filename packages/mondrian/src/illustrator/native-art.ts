@@ -77,6 +77,20 @@ function shape(
 		stroke = item.stroke
 	const cap = { butt: 0, round: 1, square: 2 }[stroke?.cap ?? "butt"]
 	const op = fill ? (stroke ? "b" : "f") : "s"
+	const contours = [
+		{ points: pts, closed },
+		...(item.kind === "path" ? (item.subpaths ?? []) : []),
+	]
+	const compound = contours.length > 1
+	const geometry = contours
+		.map((contour, i) => {
+			const paintOp = i === contours.length - 1 ? op : "n"
+			return [
+				...pathGeometry(contour.points, contour.closed, h),
+				contour.closed ? paintOp : paintOp.toUpperCase(),
+			].join("\r")
+		})
+		.join("\r")
 	return lines(
 		"0 Ae",
 		"1 Ap",
@@ -85,9 +99,8 @@ function shape(
 		...(stroke ? ["0 R", paint(stroke.color.components, true)] : []),
 		appearance[0]!,
 		cap + " J 0 j " + num(stroke?.width ?? 1) + " w 10 M []0 d",
-		"0 XR",
-		...pathGeometry(pts, closed, h),
-		closed ? op : op.toUpperCase(),
+		item.kind === "path" && item.fillRule === "evenodd" ? "1 XR" : "0 XR",
+		compound ? "*u\r" + geometry + "\r*U" : geometry,
 		...identity(uid),
 	)
 }

@@ -115,7 +115,7 @@ try {
 import assert from "node:assert/strict"
 import { createPdfDocument, parsePdf, rectangle } from "mondrian.pdf"
 import { inspectPdf } from "mondrian.pdf/inspect"
-import { compileArtworkPdf, compileIllustratorPdf, serializeIllustratorScript } from "mondrian.pdf/illustrator"
+import { artworkFromPdf, compileArtworkPdf, compileIllustratorPdf, serializeIllustratorScript } from "mondrian.pdf/illustrator"
 const artwork = {
   artboards: [{ name: "Proof", width: 100, height: 100 }],
   layers: [{ name: "Paper", items: [] }],
@@ -124,9 +124,16 @@ assert.ok(serializeIllustratorScript(artwork).startsWith("#target illustrator"))
 assert.equal(inspectPdf(compileArtworkPdf(artwork)).pages.length, 1)
 assert.equal(inspectPdf(compileIllustratorPdf(artwork)).pages.length, 1)
 const pdf = createPdfDocument()
-pdf.setPages(pdf.page({ mediaBox: rectangle(0, 0, 100, 100) }))
+const mark = pdf.graphics(g => g.rectangle(10, 10, 80, 80).fill())
+pdf.setPages(pdf.page({
+  mediaBox: rectangle(0, 0, 100, 100),
+  layers: [{ name: "Mark", content: [mark] }],
+}))
+assert.equal(artworkFromPdf(pdf).layers[0].name, "Mark")
 const bytes = pdf.serialize()
 assert.equal(inspectPdf(parsePdf(bytes)).pages.length, 1)
+assert.deepEqual(artworkFromPdf(pdf), artworkFromPdf(parsePdf(bytes)))
+assert.equal(inspectPdf(compileIllustratorPdf(artworkFromPdf(pdf))).pages.length, 1)
 const response = await fetch(new URL("api/inspect", process.argv[2]), {
   method: "POST", headers: { "Content-Type": "application/pdf" }, body: bytes,
 })

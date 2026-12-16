@@ -74,6 +74,7 @@ const script = String.raw`#target illustrator
     }
 
     function paint(shape, spec) {
+        if (spec.fillRule || spec.subpaths) shape.evenodd = spec.fillRule === "evenodd";
         shape.filled = !!spec.fill;
         shape.stroked = !!spec.stroke;
         if (spec.fill) shape.fillColor = rgb(spec.fill);
@@ -163,6 +164,11 @@ const script = String.raw`#target illustrator
             for (var i = 0; i < spec.items.length; i++) draw(item, spec.items[i]);
         } else if (spec.kind === "pointText" || spec.kind === "areaText") {
             item = text(parent, spec);
+        } else if (spec.kind === "path" && spec.subpaths && spec.subpaths.length) {
+            item = parent.compoundPathItems.add();
+            var first = path(item, spec);
+            for (var j = 0; j < spec.subpaths.length; j++) path(item, spec.subpaths[j]);
+            paint(first, spec);
         } else {
             item = spec.kind === "path" ? path(parent, spec) :
                 rectangle(parent, spec.at, spec.width, spec.height);
@@ -228,6 +234,8 @@ const artworkFields = [
 	"incoming",
 	"outgoing",
 	"closed",
+	"subpaths",
+	"fillRule",
 	"fill",
 	"stroke",
 	"color",

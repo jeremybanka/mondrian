@@ -5,6 +5,7 @@ export type {
 	ArtworkLayer,
 	ArtworkPoint,
 	ArtworkAnchor,
+	ArtworkContour,
 } from "./illustrator/artwork.ts"
 export {
 	serializeIllustratorScript,
@@ -15,3 +16,8 @@ export {
 	compileIllustratorPdf,
 	type IllustratorPdfOptions,
 } from "./illustrator/native.ts"
+export { artworkFromPdf } from "./illustrator/from-pdf.ts"
+export type {
+	PdfArtworkOptions,
+	PdfArtworkText,
+} from "./illustrator/pdf-text.ts"

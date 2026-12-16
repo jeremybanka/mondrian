@@ -1,0 +1,58 @@
+import { expect, it } from "vite-plus/test"
+import {
+	compoundProof,
+	gardenFromPdf,
+} from "../../../examples/illustrator-from-pdf.ts"
+import { editableCoastalGardenPdf } from "../../../examples/coastal-garden.ts"
+import { serializePdf } from "../../../src/index.ts"
+import {
+	artworkFromPdf,
+	compileIllustratorPdf,
+} from "../../../src/illustrator.ts"
+import { renderPdf } from "../../../src/testing.ts"
+import { visualArtifactOptions } from "./setup.ts"
+
+it("preserves the reviewed Coastal Garden page through public PDF operators alone", async () => {
+	const art = gardenFromPdf()
+	expect(art.layers.map((l) => l.name)).toEqual([
+		"Paper",
+		"Illustration",
+		"Typography",
+	])
+	expect(art.layers[2]!.items.map((i) => i.kind)).toEqual([
+		"pointText",
+		"pointText",
+		"pointText",
+		"pointText",
+		"areaText",
+	])
+	const baseline = await renderPdf(
+		editableCoastalGardenPdf(),
+		visualArtifactOptions,
+	)
+	const result = await renderPdf(
+		serializePdf(compileIllustratorPdf(art)),
+		visualArtifactOptions,
+	)
+	expect(
+		Buffer.from(result.pages[0]!.pixels).equals(
+			Buffer.from(baseline.pages[0]!.pixels),
+		),
+	).toBe(true)
+})
+
+it("keeps the inner contour painted only under nonzero winding", async () => {
+	const source = compoundProof()
+	const output = serializePdf(compileIllustratorPdf(artworkFromPdf(source)))
+	await expect(output).toMatchPdfArtifact(
+		"illustrator-compound",
+		visualArtifactOptions,
+	)
+	const before = await renderPdf(source.serialize(), visualArtifactOptions)
+	const after = await renderPdf(output, visualArtifactOptions)
+	expect(
+		Buffer.from(after.pages[0]!.pixels).equals(
+			Buffer.from(before.pages[0]!.pixels),
+		),
+	).toBe(true)
+})

@@ -6,7 +6,11 @@ import {
 	coastalGardenScript,
 } from "../../examples/coastal-garden.ts"
 import { parsePdf, rgb, validatePdf } from "../../src/index.ts"
-import { serializeIllustratorScript } from "../../src/illustrator.ts"
+import { compoundProof } from "../../examples/illustrator-from-pdf.ts"
+import {
+	artworkFromPdf,
+	serializeIllustratorScript,
+} from "../../src/illustrator.ts"
 import { readPdf } from "../../src/testing.ts"
 
 // Record native calls rather than matching the source of the generated program.
@@ -20,6 +24,13 @@ function execute(source: string, installed = "DejaVuSans") {
 	function container(typename: string) {
 		return {
 			typename,
+			compoundPathItems: {
+				add(): object {
+					const item = container("CompoundPathItem")
+					groups.push(item)
+					return item
+				},
+			},
 			groupItems: {
 				add(): object {
 					const group = container("GroupItem")
@@ -236,5 +247,27 @@ it("uses artboard-local coordinates, nested groups and one fixed frame with safe
 		contents: literal + "\rMore",
 		box: { left: 352, top: 316 },
 		parent: { name: "Notes" },
+	})
+})
+
+it("creates one script compound item per painted path with shared appearance", () => {
+	const { alerts, shapes, groups } = execute(
+		serializeIllustratorScript(artworkFromPdf(compoundProof())),
+		"ArialMT",
+	)
+	expect(alerts).toEqual([])
+	expect(groups).toHaveLength(2)
+	expect(shapes).toHaveLength(5)
+	expect(shapes[1]).toMatchObject({
+		evenodd: false,
+		filled: true,
+		stroked: true,
+		strokeWidth: 2,
+	})
+	expect(shapes[3]).toMatchObject({
+		evenodd: true,
+		filled: true,
+		stroked: true,
+		strokeWidth: 2,
 	})
 })

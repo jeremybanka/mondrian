@@ -8,6 +8,7 @@ export type {
 	PdfTextBuilder,
 	StandardFontName,
 } from "./content.ts"
+export type { PdfPageLayer } from "./page-layers.ts"
 export type {
 	PdfMetadata,
 	PdfDocumentBuilder,

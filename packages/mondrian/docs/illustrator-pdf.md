@@ -82,7 +82,7 @@ The sample comprised 11 PDFs and four PDF-compatible AI files. Mondrian parsed e
 
 ## Historical diagnostics
 
-All 81 numbered PDFs had desktop reports. M75 was a script. Of M00–M74, 39 passed the specified checks, six had limited observations, eight had partial results or layout caveats, 15 triggered recovery and seven opened blank. The separate 24-file historical kit is included in those totals (11 passes, six limited, four recovery warnings and three blank documents). M76 and the five corrected controls M77–M81 are additional files.
+All 81 numbered PDFs through M81 had desktop reports. M75 was a script. Of M00–M74, 39 passed the specified checks, six had limited observations, eight had partial results or layout caveats, 15 triggered recovery and seven opened blank. The separate 24-file historical kit is included in those totals (11 passes, six limited, four recovery warnings and three blank documents). M76 and the five corrected controls M77–M81 are additional files.
 
 - **Recovery warnings** affected M08–M10, M13–M17, M19–M24 and M29. Where recovery was accepted, the artwork appeared as a linked file. Other attempts were canceled. These 15 files had spaces in private XML identifiers. The writer encodes spaces there and keeps the visible names readable.
 - **Blank documents** included M44–M46, M52–M54 and M60. These opened with an empty Layer 1 and no warning. Explicit leading included `14.399999999999999`. Changing it to `14.4` restored M56. The writer rounds text engine values to five decimal places.
@@ -91,6 +91,15 @@ All 81 numbered PDFs had desktop reports. M75 was a script. Of M00–M74, 39 pas
 - **Separate controls** M77 and M78 isolated identifier changes in M17 and M21. M79–M81 isolated leading precision in M53, M54 and M60. All five corrected files passed their reported checks. Some initially showed gray pasteboard until Fit Artboard. The original failures still count. M65 and M66 also opened off-board and showed live 12 pt text after Fit Artboard. The tester did not measure placement to the pixel.
 
 The historical failures also passed automated PDF rendering and native decompression. The controlled changes support the diagnoses for this sample. They do not establish a general Illustrator parser specification.
+
+## PDF-to-artwork bridge checks
+
+M82 and M83 are additional proofs awaiting desktop checks. Run `node packages/mondrian/examples/illustrator-from-pdf.ts` with an existing output directory after building. The automated checks compare the public pages with PDFium at 96 dpi. They also inspect native records and exercise the script against a simulated Illustrator document.
+
+- **M82-bridged-garden** starts with the public layered Helvetica proof, passes it through serialization and parsing, and supplies the known paragraph dimensions to `artworkFromPdf`. Its regenerated page matches the reviewed Coastal Garden page pixel for pixel. Check the three layer names, four point labels and one reflowing paragraph in Illustrator. Item names are generated because the public input has no item names.
+- **M83-compound** starts with a document builder. The two rectangles in each pair have the same winding. The left center should be green and the right center should show the orange background. Both inner outlines should remain visible. Check that each pair selects as one compound path, that moving an inner anchor changes the hole on the right, and that the two labels remain live. Compare the PDF and JSX separately.
+
+The local `create-design` comparison exercised its PDF projection with an offset artboard, multiple streams, a page clip, a reflected transform and even-odd paint. Both the direct graph and the reparsed bytes produced the same triangle. In the reverse direction its file importer looked for `AIPrivateData` and did not recognize the editable PDF’s `AIPDFPrivateData` container. Given the decompressed native source directly, its parser and lowering code recovered M82’s 19 vector objects and M83’s two compound shapes with both fill rules, plus the background. It warned about unsupported text frames. This comparison establishes vector agreement only. The peer’s PDF projection outlines text, so a bridge reading those paths cannot recover its original text.
 
 ## Limits
 

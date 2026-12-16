@@ -10,6 +10,11 @@ export interface ArtworkAnchor {
 	readonly outgoing?: ArtworkPoint
 }
 
+export interface ArtworkContour {
+	readonly points: readonly ArtworkAnchor[]
+	readonly closed: boolean
+}
+
 interface Stroke {
 	readonly color: PdfRgbColor
 	readonly width: number
@@ -45,11 +50,13 @@ export type ArtworkItem = { readonly name?: string } & (
 			readonly width: number
 			readonly height: number
 	  })
-	| (Paint & {
-			readonly kind: "path"
-			readonly points: readonly ArtworkAnchor[]
-			readonly closed: boolean
-	  })
+	| (Paint &
+			ArtworkContour & {
+				readonly kind: "path"
+				/** Further contours sharing one paint operation and fill rule. */
+				readonly subpaths?: readonly ArtworkContour[]
+				readonly fillRule?: "nonzero" | "evenodd"
+			})
 	| (TypeStyle & { readonly kind: "pointText"; readonly text: string })
 	| (TypeStyle &
 			Flow & {
@@ -138,6 +145,16 @@ function color(value: PdfRgbColor, path: string) {
 	)
 }
 
+function validateContour(item: ArtworkContour, path: string) {
+	check(typeof item.closed === "boolean", path + ".closed", "a boolean")
+	for (const [i, anchor] of entries(item.points, path + ".points", 2)) {
+		const key = `${path}.points[${i}]`
+		point(anchor?.at, key + ".at")
+		if (anchor.incoming !== undefined) point(anchor.incoming, key + ".incoming")
+		if (anchor.outgoing !== undefined) point(anchor.outgoing, key + ".outgoing")
+	}
+}
+
 function validateItem(item: ArtworkItem, path: string, depth: number) {
 	check(depth < 64, path, "fewer than 64 nested groups")
 	check(item !== null && typeof item === "object", path, "an artwork item")
@@ -198,15 +215,17 @@ function validateItem(item: ArtworkItem, path: string, depth: number) {
 			positive(item.height, path + ".height")
 			break
 		case "path":
-			check(typeof item.closed === "boolean", path + ".closed", "a boolean")
-			for (const [i, anchor] of entries(item.points, path + ".points", 2)) {
-				const key = `${path}.points[${i}]`
-				point(anchor?.at, key + ".at")
-				if (anchor.incoming !== undefined)
-					point(anchor.incoming, key + ".incoming")
-				if (anchor.outgoing !== undefined)
-					point(anchor.outgoing, key + ".outgoing")
-			}
+			check(
+				item.fillRule === undefined ||
+					item.fillRule === "nonzero" ||
+					item.fillRule === "evenodd",
+				path + ".fillRule",
+				"nonzero or evenodd",
+			)
+			validateContour(item, path)
+			if (item.subpaths !== undefined)
+				for (const [i, subpath] of entries(item.subpaths, path + ".subpaths"))
+					validateContour(subpath, path + ".subpaths[" + i + "]")
 			break
 		default:
 			throw new TypeError(path + ": unsupported artwork kind")

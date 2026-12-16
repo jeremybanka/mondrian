@@ -98,8 +98,8 @@ export interface PdfGraphicsBuilder extends PdfColorBuilder<PdfGraphicsBuilder> 
 	): PdfGraphicsBuilder
 	closePath(): PdfGraphicsBuilder
 	stroke(): PdfGraphicsBuilder
-	fill(): PdfGraphicsBuilder
-	fillAndStroke(): PdfGraphicsBuilder
+	fill(rule?: "nonzero" | "evenodd"): PdfGraphicsBuilder
+	fillAndStroke(rule?: "nonzero" | "evenodd"): PdfGraphicsBuilder
 	drawImage(
 		image: PdfImage,
 		x: number,
@@ -201,9 +201,11 @@ type PdfGraphicsOperation =
 	  }>
 	| Readonly<{
 			op: "fill"
+			rule: "nonzero" | "evenodd"
 	  }>
 	| Readonly<{
 			op: "fillAndStroke"
+			rule: "nonzero" | "evenodd"
 	  }>
 	| Readonly<{
 			op: "drawImage"
@@ -1085,14 +1087,20 @@ export function createGraphicsContent(
 			operations.push(Object.freeze({ op: "stroke" }))
 			return builder
 		},
-		fill(): PdfGraphicsBuilder {
+		fill(rule?: "nonzero" | "evenodd"): PdfGraphicsBuilder {
 			use()
-			operations.push(Object.freeze({ op: "fill" }))
+			if (rule !== undefined && rule !== "nonzero" && rule !== "evenodd")
+				throw new TypeError("Unknown PDF fill rule")
+			operations.push(Object.freeze({ op: "fill", rule: rule ?? "nonzero" }))
 			return builder
 		},
-		fillAndStroke(): PdfGraphicsBuilder {
+		fillAndStroke(rule?: "nonzero" | "evenodd"): PdfGraphicsBuilder {
 			use()
-			operations.push(Object.freeze({ op: "fillAndStroke" }))
+			if (rule !== undefined && rule !== "nonzero" && rule !== "evenodd")
+				throw new TypeError("Unknown PDF fill rule")
+			operations.push(
+				Object.freeze({ op: "fillAndStroke", rule: rule ?? "nonzero" }),
+			)
 			return builder
 		},
 		drawImage(

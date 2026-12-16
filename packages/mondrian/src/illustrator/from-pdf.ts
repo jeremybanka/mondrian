@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: MPL-2.0
+import { throwForPdfErrors } from "../diagnostics.ts"
+import { dictionaryValue } from "../dictionary-lookup.ts"
+import type { PdfDocumentBuilder } from "../document-builder.ts"
+import {
+	createPdfResolver,
+	inspectPdfContent,
+	pdfValueName,
+} from "../inspect.ts"
+import type {
+	PdfDictionary,
+	PdfDocument,
+	PdfIndirectValue,
+	PdfStream,
+} from "../objects.ts"
+import { orderLayers } from "../page-layers.ts"
+import { decodeStructureStream } from "../parser/filters.ts"
+import { DecodeBudget } from "../parser/limits.ts"
+import { isKind } from "../parser/syntax.ts"
+import { validatePdf } from "../validate.ts"
+import {
+	validateArtwork,
+	type ArtworkDocument,
+	type ArtworkItem,
+	type ArtworkLayer,
+} from "./artwork.ts"
+import { drawContent } from "./pdf-operators.ts"
+import { concat, type Matrix } from "./pdf-path.ts"
+import type { PdfArtworkOptions } from "./pdf-text.ts"
+
+type Value = PdfIndirectValue | undefined
+type Board = ArtworkDocument["artboards"][number]
+
+function dictionary(v: Value): PdfDictionary {
+	if (!isKind(v, "dictionary")) throw new TypeError("Expected a PDF dictionary")
+	return v
+}
+function layerName(value: Value) {
+	if (!isKind(value, "literal-string") && !isKind(value, "hex-string"))
+		throw new TypeError("Expected a PDF layer name")
+	const b = value.bytes
+	if (b[0] === 254 && b[1] === 255)
+		return new TextDecoder("utf-16be", { fatal: true }).decode(b)
+	if (b[0] === 239 && b[1] === 187 && b[2] === 191)
+		return new TextDecoder("utf-8", { fatal: true }).decode(b)
+	if (b.some((n) => n > 127))
+		throw new TypeError("Unsupported PDF layer name encoding")
+	return new TextDecoder().decode(b)
+}
+
+interface Layer {
+	name: string
+	visible: boolean
+	items: ArtworkLayer["items"][number][]
+	above: Set<Layer>
+}
+
+/** Read the public page descriptions of a compiled/parsed PDF or a Mondrian builder. */
+export function artworkFromPdf(
+	source: PdfDocument | PdfDocumentBuilder,
+	options: PdfArtworkOptions = {},
+): ArtworkDocument {
+	const doc = "compile" in source ? source.compile() : source
+	throwForPdfErrors(validatePdf(doc))
+	const resolve = createPdfResolver(doc)
+	const catalog = dictionary(resolve(doc.root))
+	const field = (v: PdfDictionary | PdfStream | undefined, key: string) =>
+		resolve(dictionaryValue(v, key))
+	const artboards: Board[] = []
+	const layers: Layer[] = []
+	const byGroup = new Map<PdfDictionary, Layer>()
+	function add(name: string, visible = true) {
+		const layer: Layer = {
+			name,
+			visible,
+			items: [],
+			above: new Set(),
+		}
+		layers.push(layer)
+		return layer
+	}
+	const oc = field(catalog, "OCProperties")
+	if (oc) {
+		const groups = field(dictionary(oc), "OCGs")
+		const config = dictionary(field(dictionary(oc), "D"))
+		if (!isKind(groups, "array")) throw new TypeError("Invalid OCG list")
+		const base = pdfValueName(field(config, "BaseState")) ?? "ON"
+		if (base !== "ON" && base !== "OFF")
+			throw new TypeError("Indeterminate layer visibility")
+		for (const entry of groups.items) {
+			const group = dictionary(resolve(entry))
+			if (field(group, "GTS_Metadata"))
+				throw new TypeError(
+					"Processing-step layers cannot be represented in artwork",
+				)
+			byGroup.set(group, add(layerName(field(group, "Name")), base === "ON"))
+		}
+		// Acrobat lists layers front to back. Use that as a tie-breaker when
+		// layers never paint together, including empty layers.
+		const order = field(config, "Order")
+		if (isKind(order, "array")) {
+			const rank = new Map<Layer, number>()
+			for (const [i, v] of order.items.entries()) {
+				const entry = resolve(v)
+				if (!isKind(entry, "dictionary")) continue
+				const layer = byGroup.get(entry)
+				if (layer) rank.set(layer, i)
+			}
+			layers.sort((a, b) => (rank.get(b) ?? -1) - (rank.get(a) ?? -1))
+		}
+		for (const key of ["ON", "OFF"]) {
+			const entries = field(config, key)
+			if (entries === undefined) continue
+			if (!isKind(entries, "array"))
+				throw new TypeError("Invalid layer visibility list")
+			for (const ref of entries.items) {
+				const layer = byGroup.get(dictionary(resolve(ref)))
+				if (!layer) throw new TypeError("Unknown optional content group")
+				layer.visible = key === "ON"
+			}
+		}
+	}
+	const budget = new DecodeBudget()
+	let remaining = 1_000_000
+	function operations(streams: readonly Value[]) {
+		const parts = streams.map((s) => {
+			if (!isKind(s, "stream"))
+				throw new TypeError("Invalid page content stream")
+			return decodeStructureStream(s, resolve, 0, budget)
+		})
+		const bytes = Buffer.concat(parts.flatMap((p) => [p, Buffer.from("\n")]))
+		const ops = inspectPdfContent(bytes, remaining)
+		remaining -= ops.length
+		return ops
+	}
+	const usedNames = new Set(layers.map((l) => l.name))
+	let serial = 0
+	function anonymousLayer() {
+		let name: string
+		do {
+			name = "Layer " + ++serial
+		} while (usedNames.has(name))
+		return add(name)
+	}
+	let shared: Layer | undefined
+	function page(
+		node: PdfDictionary,
+		media: Value,
+		resources: Value,
+		rotation: Value,
+		crop: Value,
+	) {
+		if (!isKind(media, "array") || media.items.length !== 4)
+			throw new TypeError("Expected a page MediaBox")
+		const [x, y, r, t] = media.items.map((v) => {
+			const n = resolve(v)
+			if (typeof n !== "number") throw new TypeError("Invalid page coordinate")
+			return n
+		}) as [number, number, number, number]
+		if (
+			crop &&
+			(!isKind(crop, "array") ||
+				crop.items.length !== 4 ||
+				crop.items.some((v, i) => resolve(v) !== resolve(media.items[i])))
+		)
+			throw new TypeError("A distinct CropBox needs clipping")
+		const annotations = field(node, "Annots")
+		if (
+			annotations &&
+			(!isKind(annotations, "array") || annotations.items.length)
+		)
+			throw new TypeError("Unsupported page annotations")
+		const unit = field(node, "UserUnit") ?? 1
+		if (typeof unit !== "number" || unit <= 0)
+			throw new TypeError("Invalid page user unit")
+		const matrices: Record<number, Matrix> = {
+			0: [1, 0, 0, 1, -x, -y],
+			90: [0, -1, 1, 0, -y, r],
+			180: [-1, 0, 0, -1, r, t],
+			270: [0, 1, -1, 0, t, -x],
+		}
+		const angle =
+			typeof rotation === "number" ? ((rotation % 360) + 360) % 360 : 0
+		const rotationMatrix = matrices[angle]
+		if (!rotationMatrix) throw new TypeError("Unsupported page rotation")
+		const matrix = concat([unit, 0, 0, unit, 0, 0], rotationMatrix)
+		const artboard = artboards.length
+		const board = {
+			name: "Page " + (artboard + 1),
+			width: unit * (angle % 180 ? t - y : r - x),
+			height: unit * (angle % 180 ? r - x : t - y),
+		}
+		artboards.push(board)
+		const contents = field(node, "Contents")
+		if (!contents) return
+		let previous: Layer | undefined
+		let plain: Layer | undefined
+		function emit(item: ArtworkItem, group?: PdfDictionary) {
+			// Anonymous runs between named layers have no cross-page identity.
+			if (group) plain = undefined
+			else
+				plain ??= byGroup.size
+					? anonymousLayer()
+					: (shared ??= anonymousLayer())
+			const layer = group ? byGroup.get(group) : plain
+			if (!layer) throw new TypeError("Unknown layer membership")
+			if (previous && previous !== layer) previous.above.add(layer)
+			layer.items.push({ ...item, artboard })
+			previous = layer
+		}
+		const streams = isKind(contents, "array")
+			? contents.items.map(resolve)
+			: [contents]
+		drawContent(
+			{ board, artboard, options, emit, field, resolve, operations },
+			operations(streams),
+			resources ? dictionary(resources) : undefined,
+			matrix,
+		)
+	}
+	function walk(
+		node: PdfDictionary,
+		parent: Record<string, Value>,
+		depth: number,
+	) {
+		if (depth > 256) throw new RangeError("Page tree is too deep")
+		const media = field(node, "MediaBox") ?? parent.media
+		const resources = field(node, "Resources") ?? parent.resources
+		const rotation = field(node, "Rotate") ?? parent.rotation
+		const crop = field(node, "CropBox") ?? parent.crop
+		if (pdfValueName(field(node, "Type")) === "Page") {
+			page(node, media, resources, rotation, crop)
+			return
+		}
+		const kids = field(node, "Kids")
+		if (!isKind(kids, "array")) throw new TypeError("Invalid page tree")
+		for (const kid of kids.items)
+			walk(
+				dictionary(resolve(kid)),
+				{ media, resources, rotation, crop },
+				depth + 1,
+			)
+	}
+	walk(dictionary(field(catalog, "Pages")), {}, 0)
+	if (!layers.length) add("Layer 1")
+	const artwork = {
+		artboards,
+		layers: orderLayers(layers).map(({ name, visible, items }) => ({
+			name,
+			visible,
+			items,
+		})),
+	}
+	validateArtwork(artwork)
+	return artwork
+}

@@ -1,0 +1,483 @@
+// SPDX-License-Identifier: MPL-2.0
+import { rgb } from "../color.ts"
+import {
+	pdfDictionaryEntries,
+	pdfValueName,
+	type PdfContentOperation,
+} from "../inspect.ts"
+import type {
+	PdfDictionary,
+	PdfIndirectValue,
+	PdfStream,
+	PdfValue,
+} from "../objects.ts"
+import { isKind } from "../parser/syntax.ts"
+import type { ArtworkDocument, ArtworkItem, ArtworkPoint } from "./artwork.ts"
+import {
+	concat,
+	point,
+	PdfPath,
+	type Matrix,
+	type PaintState,
+} from "./pdf-path.ts"
+import { PdfText, type PdfArtworkOptions, type TextState } from "./pdf-text.ts"
+
+type State = PaintState & TextState
+type Value = PdfIndirectValue | undefined
+interface Context {
+	board: ArtworkDocument["artboards"][number]
+	artboard: number
+	options: PdfArtworkOptions
+	emit: (item: ArtworkItem, group?: PdfDictionary) => void
+	resolve: (v: PdfValue | undefined) => Value
+	field: (v: PdfDictionary | PdfStream | undefined, key: string) => Value
+	operations: (streams: readonly Value[]) => readonly PdfContentOperation[]
+}
+
+function numeric(v: unknown) {
+	if (typeof v !== "number" || !Number.isFinite(v))
+		throw new TypeError("Expected a finite number")
+	return v
+}
+function transform(values: readonly unknown[]): Matrix {
+	if (values.length !== 6) throw new TypeError("Expected six matrix entries")
+	return [
+		numeric(values[0]),
+		numeric(values[1]),
+		numeric(values[2]),
+		numeric(values[3]),
+		numeric(values[4]),
+		numeric(values[5]),
+	]
+}
+function resource(
+	ctx: Context,
+	resources: PdfDictionary | undefined,
+	category: string,
+	alias: PdfValue | undefined,
+) {
+	const key = pdfValueName(alias)
+	const table = ctx.field(resources, category)
+	if (!key || !isKind(table, "dictionary"))
+		throw new TypeError("Missing " + category + " resource")
+	return ctx.field(table, key)
+}
+function fontName(ctx: Context, font: Value) {
+	if (
+		!isKind(font, "dictionary") ||
+		!["Type1", "TrueType"].includes(
+			pdfValueName(ctx.field(font, "Subtype")) ?? "",
+		) ||
+		pdfValueName(ctx.field(font, "Encoding")) !== "WinAnsiEncoding" ||
+		ctx.field(font, "ToUnicode")
+	)
+		throw new TypeError(
+			"Expected a simple WinAnsi font without a custom character map",
+		)
+	const name = pdfValueName(ctx.field(font, "BaseFont"))
+	if (!name) throw new TypeError("Missing BaseFont")
+	const fonts = ctx.options.fonts
+	if (fonts && Object.hasOwn(fonts, name)) return fonts[name]!
+	if (/^[A-Z]{6}\+/u.test(name))
+		throw new TypeError("Map the subset font " + name + " to an installed face")
+	return name === "Helvetica" ? "ArialMT" : name
+}
+
+function checkPaint(ctx: Context, resource: Value) {
+	if (!isKind(resource, "dictionary"))
+		throw new TypeError("Expected an ExtGState dictionary")
+	for (const [key, entry] of pdfDictionaryEntries(resource)) {
+		const v = ctx.resolve(entry)
+		if (key === "Type" && pdfValueName(v) === "ExtGState") continue
+		if ((key === "ca" || key === "CA") && v === 1) continue
+		if ((key === "op" || key === "OP") && v === false) continue
+		if (key === "OPM" && (v === 0 || v === 1)) continue
+		if (key === "BM" && pdfValueName(v) === "Normal") continue
+		if (key === "SMask" && pdfValueName(v) === "None") continue
+		throw new TypeError("Unsupported graphics state /" + key)
+	}
+}
+
+// Form XObjects have an implicit clip, even when there is no W operator.
+// Flatten only when the transformed hull (including stroke) is inside it.
+function drawForm(
+	ctx: Context,
+	form: Value,
+	resources: PdfDictionary | undefined,
+	state: State,
+	group: PdfDictionary | undefined,
+	depth: number,
+) {
+	if (
+		!isKind(form, "stream") ||
+		pdfValueName(ctx.field(form, "Subtype")) !== "Form"
+	)
+		throw new TypeError("Images and non-Form XObjects are unsupported")
+	if (depth >= 32) throw new RangeError("Form nesting limit exceeded")
+	if (
+		ctx.field(form, "Group") ||
+		ctx.field(form, "OC") ||
+		ctx.field(form, "Ref")
+	)
+		throw new TypeError("Unsupported Form group, membership or reference")
+	const local = ctx.field(form, "Resources") ?? resources
+	if (local !== undefined && !isKind(local, "dictionary"))
+		throw new TypeError("Invalid Form resources")
+	const m = ctx.field(form, "Matrix")
+	if (m !== undefined && !isKind(m, "array"))
+		throw new TypeError("Invalid Form matrix")
+	const matrix = m
+		? concat(state.matrix, transform(m.items.map(ctx.resolve)))
+		: state.matrix
+	const box = ctx.field(form, "BBox")
+	if (!isKind(box, "array") || box.items.length !== 4)
+		throw new TypeError("Expected a Form BBox")
+	const n = (i: number) => numeric(ctx.resolve(box.items[i]))
+	const boundary = new PdfPath()
+	boundary.rect(matrix, n(0), n(1), n(2) - n(0), n(3) - n(1))
+	if (!boundary.rectangle)
+		throw new TypeError("Unsupported transformed Form clip")
+	const [l, b, r, t] = boundary.rectangle
+	function emit(item: ArtworkItem, layer?: PdfDictionary) {
+		if (l <= 0 && b <= 0 && r >= ctx.board.width && t >= ctx.board.height)
+			return ctx.emit(item, layer)
+		if (item.kind !== "path" && item.kind !== "rectangle")
+			throw new TypeError("Cannot verify text against Form clipping")
+		const margin =
+			(item.stroke?.width ?? 0) * (item.kind === "rectangle" ? 0.5 : 5)
+		const inside = ([x, y]: ArtworkPoint) =>
+			x >= l + margin && x <= r - margin && y >= b + margin && y <= t - margin
+		const safe =
+			item.kind === "rectangle"
+				? inside(item.at) &&
+					inside([item.at[0] + item.width, item.at[1] + item.height])
+				: [item, ...(item.subpaths ?? [])].every((c) =>
+						c.points.every(
+							(p) =>
+								inside(p.at) &&
+								(!p.incoming || inside(p.incoming)) &&
+								(!p.outgoing || inside(p.outgoing)),
+						),
+					)
+		if (!safe) throw new TypeError("Cannot rule out Form clipping")
+		ctx.emit(item, layer)
+	}
+	drawContent(
+		{ ...ctx, emit },
+		ctx.operations([form]),
+		local,
+		matrix,
+		state,
+		group,
+		depth + 1,
+	)
+}
+
+const arities: Record<string, number> = {
+	q: 0,
+	Q: 0,
+	cm: 6,
+	m: 2,
+	l: 2,
+	c: 6,
+	v: 4,
+	y: 4,
+	h: 0,
+	re: 4,
+	W: 0,
+	"W*": 0,
+	n: 0,
+	S: 0,
+	s: 0,
+	f: 0,
+	F: 0,
+	B: 0,
+	b: 0,
+	"f*": 0,
+	"B*": 0,
+	"b*": 0,
+	w: 1,
+	J: 1,
+	j: 1,
+	M: 1,
+	d: 2,
+	rg: 3,
+	RG: 3,
+	g: 1,
+	G: 1,
+	gs: 1,
+	Do: 1,
+	BDC: 2,
+	BMC: 1,
+	EMC: 0,
+	BT: 0,
+	ET: 0,
+	Tf: 2,
+	TL: 1,
+	Tm: 6,
+	Td: 2,
+	TD: 2,
+	"T*": 0,
+	Tj: 1,
+	TJ: 1,
+	"'": 1,
+	Tc: 1,
+	Tw: 1,
+	Ts: 1,
+	Tz: 1,
+	Tr: 1,
+}
+
+export function drawContent(
+	ctx: Context,
+	ops: readonly PdfContentOperation[],
+	resources: PdfDictionary | undefined,
+	matrix: Matrix,
+	inherited?: State,
+	group?: PdfDictionary,
+	depth = 0,
+) {
+	const stack: State[] = []
+	const marked: (PdfDictionary | undefined)[] = []
+	let state: State = inherited
+		? { ...inherited, matrix }
+		: {
+				matrix,
+				fill: rgb(0, 0, 0),
+				stroke: rgb(0, 0, 0),
+				width: 1,
+				cap: "butt",
+				join: 0,
+				miter: 10,
+				dashed: false,
+				size: 0,
+				leading: 0,
+			}
+	let path = new PdfPath()
+	let text: PdfText | undefined
+	let clip = false
+	function active() {
+		if (!text) throw new TypeError("Expected BT")
+		return text
+	}
+	function show(v: PdfValue | undefined) {
+		if (!isKind(v, "literal-string") && !isKind(v, "hex-string"))
+			throw new TypeError("Expected a PDF text string")
+		active().show(v.bytes, state)
+	}
+	for (const { operator: op, operands: args, offset } of ops) {
+		try {
+			if (Object.hasOwn(arities, op) && args.length !== arities[op])
+				throw new TypeError("Wrong operand count")
+			const n = (i: number) => numeric(args[i])
+			const at = (i: number) => point(state.matrix, n(i), n(i + 1))
+			if (clip && op !== "n") throw new TypeError("Unsupported clipping path")
+			switch (op) {
+				case "q":
+					stack.push({ ...state })
+					break
+				case "Q": {
+					const saved = stack.pop()
+					if (!saved) throw new TypeError("Unmatched Q")
+					state = saved
+					break
+				}
+				case "cm":
+					state.matrix = concat(state.matrix, transform(args))
+					break
+				case "m":
+					path.move(at(0))
+					break
+				case "l":
+					path.line(at(0))
+					break
+				case "c":
+					path.line(at(4), at(0), at(2))
+					break
+				case "v":
+					path.line(at(2), path.points.at(-1)?.at, at(0))
+					break
+				case "y":
+					path.line(at(2), at(0), at(2))
+					break
+				case "h":
+					path.close()
+					break
+				case "re":
+					path.rect(state.matrix, n(0), n(1), n(2), n(3))
+					break
+				case "W":
+				case "W*": {
+					const box = path.rectangle
+					if (
+						!box ||
+						box[0] > 0 ||
+						box[1] > 0 ||
+						box[2] < ctx.board.width ||
+						box[3] < ctx.board.height
+					)
+						throw new TypeError("Unsupported clipping path")
+					clip = true
+					break
+				}
+				case "n":
+					path = new PdfPath()
+					clip = false
+					break
+				case "S":
+				case "s":
+				case "f":
+				case "F":
+				case "B":
+				case "b":
+				case "b*":
+				case "B*":
+				case "f*":
+					if (op === "s" || op === "b" || op === "b*") path.close()
+					ctx.emit(
+						path.paint(
+							state,
+							!["s", "S"].includes(op),
+							!["f", "F", "f*"].includes(op),
+							op.endsWith("*"),
+						),
+						group,
+					)
+					path = new PdfPath()
+					break
+				case "w":
+					state.width = n(0)
+					break
+				case "J": {
+					const cap = (["butt", "round", "square"] as const)[n(0)]
+					if (!cap) throw new TypeError("Invalid line cap")
+					state.cap = cap
+					break
+				}
+				case "j":
+					state.join = n(0)
+					break
+				case "M":
+					state.miter = n(0)
+					break
+				case "d":
+					if (!isKind(args[0], "array"))
+						throw new TypeError("Expected a dash array")
+					state.dashed = args[0].items.length > 0
+					break
+				case "rg":
+				case "RG":
+					state[op === "rg" ? "fill" : "stroke"] = rgb(n(0), n(1), n(2))
+					break
+				case "g":
+				case "G":
+					state[op === "g" ? "fill" : "stroke"] = rgb(n(0), n(0), n(0))
+					break
+				case "gs":
+					checkPaint(ctx, resource(ctx, resources, "ExtGState", args[0]))
+					break
+				case "k":
+				case "K":
+					throw new TypeError("CMYK requires a color conversion policy")
+				case "cs":
+				case "CS":
+					throw new TypeError("Unsupported color space or spot ink")
+				case "Do":
+					drawForm(
+						ctx,
+						resource(ctx, resources, "XObject", args[0]),
+						resources,
+						state,
+						group,
+						depth,
+					)
+					break
+				case "BDC":
+				case "BMC": {
+					marked.push(group)
+					if (pdfValueName(args[0]) === "OC") {
+						const layer = resource(ctx, resources, "Properties", args[1])
+						if (
+							text ||
+							!isKind(layer, "dictionary") ||
+							pdfValueName(ctx.field(layer, "Type")) !== "OCG" ||
+							(group && group !== layer)
+						)
+							throw new TypeError("Unsupported optional content membership")
+						group = layer
+					}
+					break
+				}
+				case "EMC":
+					if (!marked.length || (text && group !== marked.at(-1)))
+						throw new TypeError("Invalid marked content boundary")
+					group = marked.pop()
+					break
+				case "BT":
+					if (text) throw new TypeError("Nested BT")
+					text = new PdfText()
+					break
+				case "ET":
+					active().finish(ctx.board, ctx.artboard, ctx.options, (item) =>
+						ctx.emit(item, group),
+					)
+					text = undefined
+					break
+				case "Tf":
+					state.font = fontName(ctx, resource(ctx, resources, "Font", args[0]))
+					state.size = n(1)
+					break
+				case "TL":
+					state.leading = n(0)
+					break
+				case "Tm":
+					active().position(transform(args))
+					break
+				case "Td":
+				case "TD":
+					if (op === "TD") state.leading = -n(1)
+					active().move(n(0), n(1), op === "TD")
+					break
+				case "T*":
+				case "'":
+					active().move(0, -state.leading, true)
+					if (op === "'") show(args[0])
+					break
+				case "Tj":
+					show(args[0])
+					break
+				case "TJ":
+					if (!isKind(args[0], "array"))
+						throw new TypeError("Expected a TJ array")
+					for (const v of args[0].items) {
+						if (v === 0) continue
+						if (typeof v === "number")
+							throw new TypeError(
+								"Positioned glyphs cannot be merged into a text run",
+							)
+						show(v)
+					}
+					break
+				case "Tc":
+				case "Tw":
+				case "Ts":
+				case "Tr":
+				case "Tz":
+					if (n(0) !== (op === "Tz" ? 100 : 0))
+						throw new TypeError(
+							"Unsupported text spacing, rise, scale or rendering mode",
+						)
+					break
+				default:
+					throw new TypeError("Unsupported PDF operator")
+			}
+		} catch (error) {
+			throw new TypeError(
+				`Page ${ctx.artboard + 1}, ${op} at decoded offset ${offset}: ${error instanceof Error ? error.message : String(error)}`,
+				{ cause: error },
+			)
+		}
+	}
+	if (text || stack.length || marked.length || clip || path.points.length)
+		throw new TypeError("Unfinished content on page " + (ctx.artboard + 1))
+}

@@ -1,3 +1,4 @@
+import { compoundProof } from "../../examples/illustrator-from-pdf.ts"
 import { zstdDecompressSync } from "node:zlib"
 import { expect, it } from "vite-plus/test"
 import {
@@ -16,6 +17,7 @@ import {
 	type PdfStream,
 } from "../../src/index.ts"
 import {
+	artworkFromPdf,
 	compileIllustratorPdf,
 	type ArtworkDocument,
 } from "../../src/illustrator.ts"
@@ -174,4 +176,15 @@ it("writes point origins, short leading values and escaped live text without a l
 	expect(text).toContain("/1 [ 1.0 0.33333 0.0 0.0 ]")
 	expect(text).not.toMatch(/\d+\.\d{6,}/u)
 	expect(text).toContain("\x00\\(\x00B\x00\\)\x00\\\\\x00C")
+})
+
+it("writes separate native compound paths with the original fill rules", () => {
+	const { native } = extract(
+		serializePdf(compileIllustratorPdf(artworkFromPdf(compoundProof()))),
+	)
+	expect(native.match(/\*u\r/gu)).toHaveLength(2)
+	expect(native.match(/\rn\r/gu)).toHaveLength(2)
+	expect(native.match(/\rb\r\*U\r/gu)).toHaveLength(2)
+	expect(native).toContain("1 XR\r*u\r")
+	expect(native).toContain("0 XR\r*u\r")
 })

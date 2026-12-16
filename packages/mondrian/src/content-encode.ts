@@ -216,10 +216,10 @@ function encodeRecords(
 					result += "S\n"
 					break
 				case "fill":
-					result += "f\n"
+					result += operation.rule === "evenodd" ? "f*\n" : "f\n"
 					break
 				case "fillAndStroke":
-					result += "B\n"
+					result += operation.rule === "evenodd" ? "B*\n" : "B\n"
 					break
 				case "drawImage":
 					result += `q\n${number(operation.width)} 0 0 ${number(operation.height)} ${number(operation.x)} ${number(operation.y)} cm\n`

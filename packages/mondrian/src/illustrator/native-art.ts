@@ -554,11 +554,45 @@ export function nativeArtwork(art: ArtworkDocument, modified: Date) {
 			"%%DocumentFonts: " + fonts,
 			"%%DocumentNeededFonts: " + fonts,
 		)
+	// Print each referenced tint once in setup. A single named ink can
+	// supply multiple independent tints, even within one editable story.
+	const styles = new Map<string, string>()
+	const text = frames.length
+		? textDocument(frames, w, h, (color) => {
+				const key = paint(color)
+				let name = styles.get(key)
+				if (!name) {
+					name = "Anon " + (styles.size + 1)
+					styles.set(key, name)
+				}
+				return name
+			})
+		: ""
+	const styleData = styles.size
+		? lines("%AI5_Begin_NonPrinting", "Np", "%AI9_BeginArtStyles") +
+			[...styles]
+				.map(([ink, name]) =>
+					lines(
+						"/KnownStyle :",
+						literal(name) + " /Name ,",
+						"/SimpleStyle :",
+						"0 O",
+						ink,
+						...appearance,
+						"0 1 Xd",
+						"/Paint ;",
+						" /Def ;",
+					),
+				)
+				.join("") +
+			lines("%AI9_EndArtStyles", "%AI5_End_NonPrinting--")
+		: ""
 	const native =
 		lines(...header) +
 		lines("%%BeginProlog", "%%EndProlog", "%%BeginSetup") +
+		styleData +
 		boardData(canvas) +
-		(frames.length ? textDocument(frames, w, h) : "") +
+		text +
 		lines("%%EndSetup") +
 		body +
 		lines(

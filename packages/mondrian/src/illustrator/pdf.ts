@@ -72,7 +72,20 @@ export function compileArtworkPdf(
 		}
 		if (item.kind === "pointText" || item.kind === "areaText") {
 			const content = pdf.text((t) => {
+				let overprinting = false
 				const apply = (style: ArtworkTextStyle) => {
+					// The PDF graphics state survives changes of font and color within BT.
+					if (style.paintState || overprinting)
+						t.paintState(
+							style.paintState ?? {
+								fillOverprint: false,
+								strokeOverprint: false,
+								overprintMode: 1,
+							},
+						)
+					overprinting = !!(
+						style.paintState?.fillOverprint || style.paintState?.strokeOverprint
+					)
 					const face =
 						options.fonts && Object.hasOwn(options.fonts, style.font)
 							? options.fonts[style.font]!

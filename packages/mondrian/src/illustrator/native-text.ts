@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
-import type { PdfProcessColor } from "../color.ts"
+import {
+	cmyk,
+	type PdfProcessColor,
+	type PdfSeparationColor,
+} from "../color.ts"
 import { textString } from "../objects.ts"
 import { installedName, proofFonts } from "./fonts.ts"
 import type { ArtworkItem, ArtworkTextStyle } from "./artwork.ts"
@@ -74,6 +78,24 @@ const paint = (color: PdfProcessColor) =>
 		],
 	)
 
+type SpotName = (color: PdfSeparationColor) => string
+
+// AI11 uses a known style for the live ink and a tinted process fallback
+// in the character data. The reference is a UTF-16 style name, not the ink.
+function spotPaint(color: PdfSeparationColor, name: SpotName) {
+	const full = color.ink.tintTransform.full
+	return fields(
+		[99, "/CAITextPaint"],
+		[5, utf(name(color))],
+		[
+			0,
+			fields(
+				[0, "2"],
+				[1, ["1.0", ...full.components.map((c) => real(c * color.tint))]],
+			),
+		],
+	)
+}
 function storyOf(frame: TextFrame) {
 	const text =
 		frame.kind === "areaText"
@@ -214,6 +236,7 @@ function storyData(
 	frame: TextFrame,
 	index: number,
 	fonts: Map<string, number>,
+	spotName: SpotName,
 ) {
 	const story = storyOf(frame)
 	function run(style: Dict, length: number) {
@@ -248,9 +271,19 @@ function storyData(
 			[1, real(style.size)],
 			[4, "false"],
 			[5, real(leading(frame))],
-			[53, paint(style.fill)],
+			[
+				53,
+				style.fill.space === "Separation"
+					? spotPaint(style.fill, spotName)
+					: paint(style.fill),
+			],
 			[92, "0.0"],
 		)
+		if (style.fill.space === "Separation") features.set(56, "true")
+		if (style.paintState?.fillOverprint) {
+			features.set(59, "true")
+			features.set(91, "0")
+		}
 		if (style.horizontalScale !== undefined)
 			features.set(6, real(style.horizontalScale / 100))
 		if (tracking) features.set(8, String(Math.round(tracking)))
@@ -308,6 +341,7 @@ export function textDocument(
 	frames: readonly TextFrame[],
 	width: number,
 	height: number,
+	spotName: SpotName,
 ) {
 	const frame = frames[0]!
 	const fonts = new Map(fontNames(frames).map((name, i) => [name, i]))
@@ -327,7 +361,9 @@ export function textDocument(
 		],
 		[1, [ref(0)]],
 	)
-	const fill = paint(frame.fill)
+	const fill = paint(
+		frame.fill.space === "Separation" ? cmyk(0, 0, 0, 1) : frame.fill,
+	)
 	const normalChar = fields(
 		[0, "0"],
 		[1, real(frame.size)],
@@ -400,7 +436,7 @@ export function textDocument(
 	const document = fields(
 		[4, version],
 		[0, settings],
-		[1, frames.map((it, i) => storyData(it, i, fonts))],
+		[1, frames.map((it, i) => storyData(it, i, fonts, spotName))],
 		[2, normalChar],
 		[3, normalPara],
 	)

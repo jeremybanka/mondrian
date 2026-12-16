@@ -12,6 +12,11 @@ import {
 	withIllustratorEditing,
 } from "../../../src/illustrator.ts"
 import { renderPdf } from "../../../src/testing.ts"
+import {
+	inkFrame,
+	inkLabel,
+	inkParagraph,
+} from "../../../examples/illustrator-text-ink.ts"
 import { visualArtifactOptions } from "./setup.ts"
 
 it("preserves the reviewed Coastal Garden page through public PDF operators alone", async () => {
@@ -141,4 +146,26 @@ it("keeps an axis-aligned and rotated Form mask around the original bands", asyn
 			Buffer.from(after.pages[0]!.pixels),
 		),
 	).toBe(true)
+})
+
+it("reviews the public text inks and mixed paragraph without changing the page during augmentation", async () => {
+	for (const [name, source] of [
+		["text-black", inkLabel(false, false)],
+		["text-spot", inkLabel(true, false)],
+		["text-runs", inkParagraph()],
+	] as const) {
+		const options = name === "text-runs" ? { areaText: () => inkFrame } : {}
+		const file = serializePdf(await withIllustratorEditing(source, options))
+		await expect(file).toMatchPdfArtifact(
+			"illustrator-" + name,
+			visualArtifactOptions,
+		)
+		const before = await renderPdf(source.serialize(), visualArtifactOptions)
+		const after = await renderPdf(file, visualArtifactOptions)
+		expect(
+			Buffer.from(after.pages[0]!.pixels).equals(
+				Buffer.from(before.pages[0]!.pixels),
+			),
+		).toBe(true)
+	}
 })

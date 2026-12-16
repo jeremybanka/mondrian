@@ -4,6 +4,7 @@ import {
 	paintState,
 	type PdfColor,
 	type PdfProcessColor,
+	type PdfPaintState,
 } from "../color.ts"
 
 import {
@@ -38,7 +39,9 @@ export interface ArtworkTextStyle {
 	/** Illustrator PostScript name. Bind it explicitly to a PDF face for PDF output. */
 	readonly font: string
 	readonly size: number
-	readonly fill: PdfProcessColor
+	readonly fill: PdfColor
+	/** CMYK and spot fills support mode 1 overprinting. */
+	readonly paintState?: PdfPaintState
 	/** Added space after each character and space, in points. */
 	readonly characterSpacing?: number
 	readonly wordSpacing?: number
@@ -187,15 +190,43 @@ function validateContour(item: ArtworkContour, path: string) {
 function validateStyle(style: ArtworkTextStyle, path: string) {
 	label(style.font, path + ".font")
 	positive(style.size, path + ".size")
-	for (const c of [style.fill, style.strokeColor])
-		if (c)
-			check(
-				["DeviceRGB", "DeviceCMYK", "DeviceGray"].includes(c.space),
-				path,
-				"process text colors",
-			)
 	color(style.fill, path + ".fill")
-	if (style.strokeColor) color(style.strokeColor, path + ".strokeColor")
+	if (style.strokeColor) {
+		check(
+			["DeviceRGB", "DeviceCMYK", "DeviceGray"].includes(
+				style.strokeColor.space,
+			),
+			path,
+			"a process text stroke",
+		)
+		color(style.strokeColor, path + ".strokeColor")
+	}
+	if (style.fill.space === "Separation") {
+		const { zero, full, exponent, sourceProfile } = style.fill.ink.tintTransform
+		check(
+			full.space === "DeviceCMYK" &&
+				!sourceProfile &&
+				exponent === 1 &&
+				zero.components.every((c) => c === 0) &&
+				!style.renderingMode,
+			path,
+			"a fill-only linear CMYK spot tint on live text",
+		)
+	}
+	if (style.paintState) {
+		paintState(style.paintState)
+		if (style.paintState.strokeOverprint && style.strokeColor)
+			throw new TypeError(path + ": unsupported live text stroke overprint")
+		if (style.paintState.fillOverprint)
+			check(
+				style.paintState.overprintMode === 1 &&
+					(style.fill.space === "DeviceCMYK" ||
+						style.fill.space === "Separation") &&
+					!style.renderingMode,
+				path,
+				"mode 1 overprint on a CMYK or spot text fill",
+			)
+	}
 	for (const key of ["rise", "characterSpacing", "wordSpacing"] as const)
 		if (style[key] !== undefined)
 			check(Number.isFinite(style[key]), path + "." + key, "a finite number")

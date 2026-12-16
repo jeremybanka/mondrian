@@ -6,7 +6,7 @@ import type {
 	ArtworkTextRun,
 	ArtworkTextStyle,
 } from "./artwork.ts"
-import type { PdfProcessColor, PdfColor, PdfPaintState } from "../color.ts"
+import type { PdfColor, PdfPaintState } from "../color.ts"
 import { concat, identity, type Matrix } from "./pdf-path.ts"
 
 export interface PdfArtworkText {
@@ -15,7 +15,7 @@ export interface PdfArtworkText {
 	readonly at: ArtworkPoint
 	readonly font: string
 	readonly size: number
-	readonly fill: PdfProcessColor
+	readonly fill: PdfColor
 	readonly lines: readonly string[]
 	readonly leading: number
 }
@@ -64,10 +64,21 @@ interface Line {
 	font: string
 	size: number
 	at: ArtworkPoint
-	fill: PdfProcessColor
+	fill: PdfColor
 	text: string
 	advance: number
 	leading: number
+}
+
+// Keep separate spot runs even when the CMYK alternates happen to match.
+function sameFill(a: PdfColor, b: PdfColor) {
+	return (
+		a === b ||
+		(a.space !== "Separation" &&
+			b.space !== "Separation" &&
+			a.space === b.space &&
+			a.components.every((v, i) => v === b.components[i]))
+	)
 }
 
 const winAnsi = new TextDecoder("windows-1252")
@@ -121,20 +132,16 @@ export class PdfText {
 				(state.horizontalScale && state.horizontalScale !== 100))
 		)
 			throw new TypeError("Unsupported transformed or non-default text stroke")
-		if (
-			state.fill.space === "Separation" ||
-			(stroked && state.stroke.space === "Separation")
-		)
-			throw new TypeError("Unsupported spot ink on live text")
-		if (
-			state.paintState?.fillOverprint ||
-			(stroked && state.paintState?.strokeOverprint)
-		)
-			throw new TypeError("Unsupported text overprint")
+		if (stroked && state.stroke.space === "Separation")
+			throw new TypeError("Unsupported spot stroke on live text")
 		const style: ArtworkTextStyle = {
 			font: state.font,
 			size,
 			fill: state.fill,
+			...(state.paintState?.fillOverprint ||
+			(stroked && state.paintState?.strokeOverprint)
+				? { paintState: state.paintState }
+				: {}),
 			...(state.characterSpacing
 				? { characterSpacing: state.characterSpacing * scale }
 				: {}),
@@ -238,10 +245,8 @@ export class PdfText {
 					(run) =>
 						run.font !== style.font ||
 						run.size !== style.size ||
-						run.fill.space !== style.fill.space ||
-						run.fill.components.some(
-							(c, i) => c !== style.fill.components[i],
-						) ||
+						!sameFill(run.fill, style.fill) ||
+						run.paintState !== style.paintState ||
 						run.strokeColor !== style.strokeColor ||
 						run.renderingMode !== style.renderingMode ||
 						run.horizontalScale !== style.horizontalScale ||

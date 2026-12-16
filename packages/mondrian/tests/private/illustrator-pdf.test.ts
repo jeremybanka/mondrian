@@ -2,6 +2,12 @@ import {
 	compileIllustratorPdfAsync,
 	withIllustratorEditing as browserEditing,
 } from "../../src/illustrator-browser.ts"
+import {
+	inkFrame,
+	inkLabel,
+	inkParagraph,
+} from "../../examples/illustrator-text-ink.ts"
+import { renderPdfPlateCoverage } from "../../src/testing.ts"
 import { compoundProof } from "../../examples/illustrator-from-pdf.ts"
 import { zstdDecompressSync } from "node:zlib"
 import { expect, it } from "vite-plus/test"
@@ -10,6 +16,10 @@ import {
 	editableCoastalGardenPdf,
 } from "../../examples/coastal-garden.ts"
 import {
+	cmyk,
+	selectPdfOptionalContent,
+	separation,
+	spot,
 	createPdfDocument,
 	rectangle,
 	name,
@@ -24,6 +34,7 @@ import {
 } from "../../src/index.ts"
 import {
 	artworkFromPdf,
+	serializeIllustratorScript,
 	withIllustratorEditing,
 	compileIllustratorPdf,
 	type ArtworkDocument,
@@ -650,4 +661,209 @@ it("preserves an empty paragraph only with known hard breaks", async () => {
 			areaText: () => ({ ...frame, flow: "reflow" }),
 		}),
 	).rejects.toThrow(/blank lines/u)
+})
+
+function styleRef(n: number) {
+	return (
+		"/CAITextPaint /5 (" +
+		Buffer.from("\uFEFFAnon " + n, "utf16le")
+			.swap16()
+			.toString("latin1") +
+		")"
+	)
+}
+
+it("links the live character paint to a named tint independently of fill overprint", async () => {
+	for (const named of [false, true])
+		for (const overprint of [false, true]) {
+			const pdf = inkLabel(named, overprint)
+			const art = artworkFromPdf(pdf)
+			expect(() => serializeIllustratorScript(art)).toThrow(/Print artwork/u)
+			const edited = await withIllustratorEditing(pdf)
+			const { plates } = await renderPdfPlateCoverage(
+				selectPdfOptionalContent(edited, { baseState: "ON" }),
+				{ resolution: 144 },
+			)
+			expect(
+				plates
+					.map((p) => [
+						p.name,
+						255 - p.pages[0]!.samples.reduce((v, x) => Math.min(v, x), 255),
+					])
+					.filter(([, n]) => n),
+			).toEqual([named ? ["Sea Glass", 102] : ["Black", 255]])
+			for (const file of [
+				edited,
+				await browserEditing(pdf),
+				await withIllustratorEditing(parsePdf(pdf.serialize())),
+				compileIllustratorPdf(art),
+			]) {
+				const { native } = extract(serializePdf(file))
+				expect(native).toContain("%AI9_ColorModel: 2")
+				const data = engine(native)
+				expect(data.includes("/59 true")).toBe(overprint)
+				expect(data.includes("/CAITextPaint")).toBe(named)
+				if (named) {
+					expect(native).toContain(
+						"(Anon 1) /Name ,\r/SimpleStyle :\r0 O\r1 0 0.4 0 (Sea Glass) 0.6 x",
+					)
+					expect(data).toContain(
+						styleRef(1) + " /0 << /0 2 /1 [ 1.0 0.4 0.0 0.16 0.0 ]",
+					)
+				} else {
+					expect(native).not.toContain("%AI9_BeginArtStyles")
+					expect(data).toContain(
+						"/SimplePaint /0 << /0 2 /1 [ 1.0 0.0 0.0 0.0 1.0 ]",
+					)
+				}
+			}
+		}
+})
+
+it("reuses two named tint styles across one story and resets overprint on the next run", async () => {
+	const pdf = inkParagraph()
+	const options = { areaText: () => inkFrame }
+	for (const source of [pdf, parsePdf(pdf.serialize())]) {
+		const art = artworkFromPdf(source, options)
+		const rebuilt = compileIllustratorPdf(art)
+		for (const file of [
+			await withIllustratorEditing(source, options),
+			rebuilt,
+		]) {
+			const { native } = extract(serializePdf(file))
+			expect(native.match(/\/KnownStyle :/gu)).toHaveLength(2)
+			const data = engine(native)
+			expect(data.split(styleRef(1))).toHaveLength(3)
+			expect(data.split(styleRef(2))).toHaveLength(2)
+			expect(data).toContain("/1 [ 1.0 0.8 0.0 0.32 0.0 ]")
+			expect(data.match(/\/59 true/gu)).toHaveLength(1)
+		}
+		const frame = artworkFromPdf(parsePdf(serializePdf(rebuilt)), options)
+			.layers[0]!.items[0]!
+		if (frame.kind !== "areaText") throw new Error("Expected a single frame")
+		expect(
+			frame.runs?.map((r) => [
+				r.fill.space === "Separation" ? r.fill.tint : null,
+				!!r.paintState?.fillOverprint,
+			]),
+		).toEqual([
+			[null, false],
+			[0.4, false],
+			[0.8, false],
+			[null, true],
+			[null, false],
+			[0.4, false],
+		])
+	}
+})
+
+it("rejects unsupported text ink transforms and overprint combinations", async () => {
+	const black = cmyk(0, 0, 0, 1)
+	const ink = (rgbInk: boolean, exponent: number) =>
+		spot(
+			separation("Harbor", {
+				type: "exponential",
+				zero: rgbInk ? rgb(1, 1, 1) : cmyk(0, 0, 0, 0),
+				full: rgbInk ? rgb(0, 1, 1) : black,
+				exponent,
+			}),
+			0.4,
+		)
+	for (const [fill, overprintMode] of [
+		[ink(false, 2), 1],
+		[ink(true, 1), 1],
+		[black, 0],
+		[rgb(0, 0, 0), 1],
+	] as const) {
+		const pdf = createPdfDocument()
+		const label = pdf.text({
+			at: [2, 20],
+			text: "Ink",
+			size: 12,
+			font: pdf.standardFont("Helvetica"),
+			fill,
+			paintState: {
+				fillOverprint: fill.space !== "Separation",
+				strokeOverprint: false,
+				overprintMode,
+			},
+		})
+		pdf.setPages(
+			pdf.page({ mediaBox: rectangle(0, 0, 80, 80), content: [label] }),
+		)
+		for (const source of [pdf, parsePdf(pdf.serialize())])
+			await expect(withIllustratorEditing(source)).rejects.toThrow(
+				/linear CMYK spot|mode 1 overprint/u,
+			)
+	}
+})
+
+it("keeps adjacent black runs distinct when only overprint changes", async () => {
+	const pdf = createPdfDocument()
+	const label = pdf.text((t) =>
+		t
+			.font(pdf.standardFont("Helvetica"), 18)
+			.moveText(4, 20)
+			.fillColor(cmyk(0, 0, 0, 1))
+			.paintState({
+				fillOverprint: true,
+				strokeOverprint: true,
+				overprintMode: 1,
+			})
+			.show("Over ")
+			.paintState({
+				fillOverprint: false,
+				strokeOverprint: false,
+				overprintMode: 1,
+			})
+			.show("Plain"),
+	)
+	pdf.setPages(
+		pdf.page({ mediaBox: rectangle(0, 0, 180, 60), content: [label] }),
+	)
+	for (const source of [pdf, parsePdf(pdf.serialize())]) {
+		const rebuilt = compileIllustratorPdf(artworkFromPdf(source))
+		const item = artworkFromPdf(parsePdf(serializePdf(rebuilt))).layers[0]!
+			.items[0]!
+		if (item.kind !== "pointText") throw new Error("Expected a label")
+		expect(
+			item.runs?.map((r) => [r.length, !!r.paintState?.fillOverprint]),
+		).toEqual([
+			[5, true],
+			[5, false],
+		])
+		const data = engine(extract(serializePdf(rebuilt)).native)
+		expect(data.match(/\/59 true/gu)).toHaveLength(1)
+	}
+})
+
+it("rejects active spot strokes and overprinting text strokes", async () => {
+	const black = cmyk(0, 0, 0, 1)
+	const ink = separation("Harbor", {
+		type: "exponential",
+		zero: cmyk(0, 0, 0, 0),
+		full: black,
+		exponent: 1,
+	})
+	for (const named of [true, false]) {
+		const pdf = createPdfDocument()
+		const label = pdf.text((t) => {
+			t.font(pdf.standardFont("Helvetica"), 18).moveText(4, 20).renderingMode(1)
+			if (named) t.spotStroke(ink, 0.5)
+			else
+				t.strokeColor(black).paintState({
+					fillOverprint: false,
+					strokeOverprint: true,
+					overprintMode: 1,
+				})
+			t.show("Stroke")
+		})
+		pdf.setPages(
+			pdf.page({ mediaBox: rectangle(0, 0, 180, 60), content: [label] }),
+		)
+		for (const source of [pdf, parsePdf(pdf.serialize())])
+			await expect(withIllustratorEditing(source)).rejects.toThrow(
+				named ? /spot stroke/u : /stroke overprint/u,
+			)
+	}
 })

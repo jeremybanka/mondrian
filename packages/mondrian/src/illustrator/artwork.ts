@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: MPL-2.0
+import type { PdfRgbColor } from "../color.ts"
+
+export type ArtworkPoint = readonly [x: number, y: number]
+
+/** Absolute coordinates in points from the bottom left of the owning artboard. */
+export interface ArtworkAnchor {
+	readonly at: ArtworkPoint
+	readonly incoming?: ArtworkPoint
+	readonly outgoing?: ArtworkPoint
+}
+
+interface Stroke {
+	readonly color: PdfRgbColor
+	readonly width: number
+	readonly cap?: "butt" | "round" | "square"
+}
+
+type Paint =
+	| { readonly fill: PdfRgbColor; readonly stroke?: Stroke }
+	| { readonly fill?: PdfRgbColor; readonly stroke: Stroke }
+
+type Flow =
+	| { readonly flow: "fixed"; readonly fitFallback?: never }
+	| {
+			readonly flow: "reflow"
+			/** Allow narrowing a frame to preserve reference breaks with a substitute font. */
+			readonly fitFallback?: boolean
+	  }
+
+interface TypeStyle {
+	/** Illustrator PostScript name. Bind it explicitly to a PDF face for PDF output. */
+	readonly font: string
+	readonly size: number
+	readonly fill: PdfRgbColor
+	/** First baseline. */
+	readonly at: ArtworkPoint
+}
+
+export type ArtworkItem = { readonly name?: string } & (
+	| { readonly kind: "group"; readonly items: readonly ArtworkItem[] }
+	| (Paint & {
+			readonly kind: "rectangle"
+			readonly at: ArtworkPoint
+			readonly width: number
+			readonly height: number
+	  })
+	| (Paint & {
+			readonly kind: "path"
+			readonly points: readonly ArtworkAnchor[]
+			readonly closed: boolean
+	  })
+	| (TypeStyle & { readonly kind: "pointText"; readonly text: string })
+	| (TypeStyle &
+			Flow & {
+				readonly kind: "areaText"
+				/** Reference lines for PDF. Illustrator receives either spaces or hard returns between them. */
+				readonly lines: readonly string[]
+				readonly leading: number
+				readonly width: number
+				readonly height: number
+				/** Distance from the frame top to the first baseline. */
+				readonly firstBaseline: number
+			})
+)
+
+export interface ArtworkLayer {
+	readonly name: string
+	readonly visible?: boolean
+	/** Illustrator editing lock. */
+	readonly locked?: boolean
+	/** Back to front. Groups inherit the zero-based artboard of their outermost item. */
+	readonly items: readonly (ArtworkItem & { readonly artboard?: number })[]
+}
+
+export interface ArtworkDocument {
+	readonly artboards: readonly {
+		readonly name: string
+		readonly width: number
+		readonly height: number
+	}[]
+	/** Back to front, shared across artboards. */
+	readonly layers: readonly ArtworkLayer[]
+}
+
+function check(
+	condition: boolean,
+	path: string,
+	expected: string,
+): asserts condition {
+	if (!condition) throw new TypeError(`${path}: expected ${expected}`)
+}
+
+function label(value: string, path: string) {
+	check(
+		typeof value === "string" &&
+			value.trim().length > 0 &&
+			!value.includes("\0"),
+		path,
+		"a nonempty string without NUL",
+	)
+}
+
+function positive(value: number, path: string) {
+	check(Number.isFinite(value) && value > 0, path, "a positive finite number")
+}
+
+function entries<T>(values: readonly T[], path: string, minimum = 0) {
+	check(
+		Array.isArray(values) && values.length >= minimum,
+		path,
+		minimum ? `at least ${minimum} entries` : "an array",
+	)
+	return values.entries()
+}
+
+function point(value: ArtworkPoint, path: string) {
+	check(
+		Array.isArray(value) &&
+			value.length === 2 &&
+			Number.isFinite(value[0]) &&
+			Number.isFinite(value[1]),
+		path,
+		"two finite coordinates",
+	)
+}
+
+function color(value: PdfRgbColor, path: string) {
+	check(
+		value?.space === "DeviceRGB" &&
+			Array.isArray(value.components) &&
+			value.components.length === 3 &&
+			Array.from(value.components).every(
+				(c) => Number.isFinite(c) && c >= 0 && c <= 1,
+			),
+		path,
+		"RGB components between 0 and 1",
+	)
+}
+
+function validateItem(item: ArtworkItem, path: string, depth: number) {
+	check(depth < 64, path, "fewer than 64 nested groups")
+	check(item !== null && typeof item === "object", path, "an artwork item")
+	if (item.name !== undefined) label(item.name, path + ".name")
+	if (depth && "artboard" in item)
+		throw new TypeError(path + ": nested artwork inherits its artboard")
+	switch (item.kind) {
+		case "group":
+			for (const [i, child] of entries(item.items, path + ".items"))
+				validateItem(child, `${path}.items[${i}]`, depth + 1)
+			return
+		case "areaText":
+		case "pointText": {
+			point(item.at, path + ".at")
+			label(item.font, path + ".font")
+			positive(item.size, path + ".size")
+			color(item.fill, path + ".fill")
+			const lines = item.kind === "pointText" ? [item.text] : item.lines
+			check(
+				Array.isArray(lines) &&
+					lines.length > 0 &&
+					Array.from(lines).every(
+						(line) =>
+							typeof line === "string" &&
+							!/[\r\n]/u.test(line) &&
+							!line.includes("\0"),
+					),
+				path,
+				"individual text lines without line breaks or NUL",
+			)
+			if (item.kind === "areaText") {
+				check(
+					item.flow === "reflow" || item.flow === "fixed",
+					path + ".flow",
+					"reflow or fixed",
+				)
+				check(
+					item.fitFallback === undefined ||
+						(typeof item.fitFallback === "boolean" && item.flow === "reflow"),
+					path + ".fitFallback",
+					"a boolean on reflow frames",
+				)
+				positive(item.width, path + ".width")
+				positive(item.height, path + ".height")
+				positive(item.firstBaseline, path + ".firstBaseline")
+				positive(item.leading, path + ".leading")
+				check(
+					item.firstBaseline + (lines.length - 1) * item.leading < item.height,
+					path + ".height",
+					"all baselines within the frame",
+				)
+			}
+			return
+		}
+		case "rectangle":
+			point(item.at, path + ".at")
+			positive(item.width, path + ".width")
+			positive(item.height, path + ".height")
+			break
+		case "path":
+			check(typeof item.closed === "boolean", path + ".closed", "a boolean")
+			for (const [i, anchor] of entries(item.points, path + ".points", 2)) {
+				const key = `${path}.points[${i}]`
+				point(anchor?.at, key + ".at")
+				if (anchor.incoming !== undefined)
+					point(anchor.incoming, key + ".incoming")
+				if (anchor.outgoing !== undefined)
+					point(anchor.outgoing, key + ".outgoing")
+			}
+			break
+		default:
+			throw new TypeError(path + ": unsupported artwork kind")
+	}
+	check(
+		item.stroke !== undefined || item.fill !== undefined,
+		path,
+		"a fill or stroke",
+	)
+	if (item.fill !== undefined) color(item.fill, path + ".fill")
+	if (item.stroke !== undefined) {
+		color(item.stroke?.color, path + ".stroke.color")
+		positive(item.stroke.width, path + ".stroke.width")
+		const cap = item.stroke.cap
+		check(
+			cap === undefined ||
+				cap === "butt" ||
+				cap === "round" ||
+				cap === "square",
+			path + ".stroke.cap",
+			"butt, round or square",
+		)
+	}
+}
+
+export function validateArtwork(document: ArtworkDocument) {
+	for (const [i, board] of entries(document?.artboards, "artboards", 1)) {
+		label(board?.name, `artboards[${i}].name`)
+		positive(board.width, `artboards[${i}].width`)
+		positive(board.height, `artboards[${i}].height`)
+	}
+	for (const [i, layer] of entries(document.layers, "layers", 1)) {
+		const key = `layers[${i}]`
+		label(layer?.name, key + ".name")
+		for (const flag of ["visible", "locked"] as const)
+			check(
+				layer[flag] === undefined || typeof layer[flag] === "boolean",
+				key + "." + flag,
+				"a boolean",
+			)
+		for (const [j, item] of entries(layer.items, key + ".items")) {
+			const path = `${key}.items[${j}]`
+			validateItem(item, path, 0)
+			if (item.artboard !== undefined)
+				check(
+					Number.isInteger(item.artboard) &&
+						item.artboard >= 0 &&
+						item.artboard < document.artboards.length,
+					path + ".artboard",
+					"an existing artboard index",
+				)
+		}
+	}
+}

@@ -194,6 +194,12 @@ function encodeRecords(
 				case "lineWidth":
 					result += `${number(operation.width)} w\n`
 					break
+				case "lineCap":
+					result += `${{ butt: 0, round: 1, square: 2 }[operation.cap]} J\n`
+					break
+				case "curveTo":
+					result += `${operation.points.map(number).join(" ")} c\n`
+					break
 				case "moveTo":
 					result += `${number(operation.x)} ${number(operation.y)} m\n`
 					break

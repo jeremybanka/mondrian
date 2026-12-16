@@ -79,6 +79,15 @@ export interface PdfGraphicsBuilder extends PdfColorBuilder<PdfGraphicsBuilder> 
 		f: number,
 	): PdfGraphicsBuilder
 	lineWidth(width: number): PdfGraphicsBuilder
+	lineCap(cap: "butt" | "round" | "square"): PdfGraphicsBuilder
+	curveTo(
+		x1: number,
+		y1: number,
+		x2: number,
+		y2: number,
+		x: number,
+		y: number,
+	): PdfGraphicsBuilder
 	moveTo(x: number, y: number): PdfGraphicsBuilder
 	lineTo(x: number, y: number): PdfGraphicsBuilder
 	rectangle(
@@ -152,6 +161,8 @@ export type PdfTextOperation =
 
 type PdfGraphicsOperation =
 	| PdfColorOperation
+	| Readonly<{ op: "lineCap"; cap: "butt" | "round" | "square" }>
+	| Readonly<{ op: "curveTo"; points: readonly number[] }>
 	| Readonly<{
 			op: "concatMatrix"
 			a: number
@@ -1010,6 +1021,27 @@ export function createGraphicsContent(
 			}
 
 			operations.push(Object.freeze({ op: "lineWidth", width }))
+			return builder
+		},
+		lineCap(cap: "butt" | "round" | "square"): PdfGraphicsBuilder {
+			use()
+			if (cap !== "butt" && cap !== "round" && cap !== "square")
+				throw new TypeError("Unknown PDF line cap")
+			operations.push(Object.freeze({ op: "lineCap", cap }))
+			return builder
+		},
+		curveTo(
+			x1: number,
+			y1: number,
+			x2: number,
+			y2: number,
+			x: number,
+			y: number,
+		): PdfGraphicsBuilder {
+			use()
+			const points = Object.freeze([x1, y1, x2, y2, x, y])
+			assertFiniteNumbers("PDF cubic curve", ...points)
+			operations.push(Object.freeze({ op: "curveTo", points }))
 			return builder
 		},
 		moveTo(x: number, y: number): PdfGraphicsBuilder {

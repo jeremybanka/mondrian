@@ -77,6 +77,64 @@ pdf.setPages(page)
 await writeFile("hello.pdf", pdf.serialize())
 ```
 
+## Create editable Illustrator artwork
+
+Import `mondrian.pdf/illustrator` to generate an Illustrator script and a layered PDF from the same artwork. The subpath is optional and adds no dependency. Describe the artwork before PDF encoding so that Illustrator can create native layers, named groups, Bézier paths and editable text frames.
+
+```ts
+import { writeFile } from "node:fs/promises"
+import { rgb, serializePdf } from "mondrian.pdf"
+import {
+	type ArtworkDocument,
+	compileArtworkPdf,
+	serializeIllustratorScript,
+} from "mondrian.pdf/illustrator"
+
+const artwork: ArtworkDocument = {
+	artboards: [{ name: "Garden", width: 360, height: 160 }],
+	layers: [
+		{
+			name: "Typography",
+			items: [
+				{
+					kind: "areaText",
+					name: "Advice",
+					at: [24, 110],
+					width: 312,
+					height: 90,
+					firstBaseline: 16,
+					font: "ArialMT",
+					size: 15,
+					leading: 20,
+					fill: rgb(0.1, 0.23, 0.19),
+					flow: "reflow",
+					lines: [
+						"Start with plants that bend in the wind.",
+						"Leave room for sea thrift to spread.",
+					],
+				},
+			],
+		},
+	],
+}
+
+await writeFile("garden.jsx", serializeIllustratorScript(artwork))
+const proof = compileArtworkPdf(artwork, { fonts: { ArialMT: "Helvetica" } })
+await writeFile("garden.pdf", serializePdf(proof))
+```
+
+Run the JSX with **File → Scripts → Other Script…** in Illustrator. It creates a new, unsaved RGB document. You can edit the paragraph as a single frame and save the document as an AI file. The PDF uses standard optional content groups and contains no private Illustrator data. Opening that PDF in Illustrator may split lines or flatten layers.
+
+### Artwork conventions
+
+- List layers and items from back to front. Set `visible: false` to hide a layer initially and `locked: true` to lock it in Illustrator. Each artboard becomes a PDF page. Set a top-level item’s zero-based `artboard` index to place it on another board. Groups inherit placement and flatten in PDF.
+- Coordinates are points from the bottom left of the artboard. A rectangle starts at its bottom left. A path uses absolute `at`, `incoming` and `outgoing` coordinates for each anchor, including the closing segment. Shapes accept RGB fills and strokes.
+- Use `pointText` for a single label and `areaText` for a paragraph. Both start at the first baseline. `firstBaseline` sets the distance down from the frame top where Illustrator supports it. The PDF draws the supplied lines at the specified leading. Illustrator joins them with spaces for `"reflow"` or inserts hard returns for `"fixed"`. Check the resulting frame for rewrapping or overflow, especially after substituting fonts.
+- Supply Illustrator PostScript font names. Set `fallbackFonts` on the script serializer to allow substitutions in preference order. The script reports substitutions and stops if no requested face is available. Set `fitFallback: true` on a reflow frame to let Illustrator narrow it when a substitute can reproduce the reference breaks.
+- PDF output supports WinAnsi text with the standard Helvetica, Times and Courier faces. Map other font names explicitly with `fonts`. Font metrics can differ between outputs. JSX supports Unicode independently of the PDF proof.
+
+Run `node packages/mondrian/examples/coastal-garden.ts` from the repository root to write both Coastal Garden files in the current directory. An optional argument selects an existing output directory. See the [full example](https://github.com/jeremybanka/mondrian/blob/main/packages/mondrian/examples/coastal-garden.ts) for curved illustration paths and a reflowing paragraph.
+
 ## Visual artifact testing
 
 Import `mondrian.pdf/vitest` to register a matcher that renders serialized PDF

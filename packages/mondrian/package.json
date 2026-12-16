@@ -10,6 +10,10 @@
 	"license": "MPL-2.0",
 	"type": "module",
 	"exports": {
+		"./illustrator": {
+			"import": "./dist/illustrator.mjs",
+			"types": "./dist/illustrator.d.mts"
+		},
 		"./inspect": {
 			"import": "./dist/inspect.mjs",
 			"types": "./dist/inspect.d.mts"

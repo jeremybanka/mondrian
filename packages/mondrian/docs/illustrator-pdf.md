@@ -17,12 +17,20 @@ The table covers the semantic PDF builder and its text, graphics and color callb
 | Page layers, `optionalContentGroup`, `optionalContent`, `setOptionalContentConfiguration` | Flat layers with initial visibility                                         | Reject conflicting stacking order, processing steps and unsupported usage rules. A PDF viewer visibility lock is different from an Illustrator artwork lock. M87 tests the artwork lock. |
 | `group`, `form`, `transform`, `concatMatrix`                                              | Nested groups, independently editable instances and transformed coordinates | Form bounds can become clipping groups. Arbitrary clipping and groups spanning layers are unsupported. M87 and M94 test grouping and masks.                                              |
 | `path`, `rectangle`, `graphics`, path construction, fill, stroke, caps and widths         | Bézier and compound paths with shared paint                                 | Reject device hairlines and nonuniform or sheared strokes. M86 tested two closed rectangular contours with fill and stroke.                                                              |
-| Process and spot fill and stroke, `paintState`                                            | One process model plus gray and supported named tints                       | M91 covers paths. M110–M114 cover CMYK spot tints and mode 1 fill overprint on fill-only text. RGB spot alternates are path-only. No nonlinear tints or mixed process models.            |
+| Process and spot fill and stroke, `paintState`                                            | One process model plus gray and supported named tints                       | M91 covers paths. M110–M114 and M118–M130 cover live text, linear CMYK/RGB spot alternates and mode 1 overprint. M122–M123 are ordinary PDF controls.                                    |
 | `standardFont`, `text`, font selection, positioning, `show`, leading and line advances    | Installed fonts, point text and single-story area frames                    | Twelve standard WinAnsi faces. No Symbol, ZapfDingbats or custom encodings. Parsed multiline text needs caller intent. Only fixed flow preserves blank paragraphs. Check M88 and M89.    |
-| Text rendering mode, character and word spacing, horizontal scale and rise                | Character runs in a live story                                              | Tracking must be representable in whole thousandths of an em. Stroke settings are restricted. M88 tests selected combinations.                                                           |
+| Text rendering mode, character and word spacing, horizontal scale and rise                | Character runs in a live story                                              | Tracking must use whole thousandths of an em. M88 covers selected styles. M118–M121 exercise stroke width, fill and independent runs.                                                    |
 | `jpeg`, `image`, `rgbImage`, `placeImage`, `drawImage`                                    | Embedded raster samples under each placement transform                      | Baseline gray/RGB JPEG and supported eight-bit sample planes. Check M92 and M93. CMYK samples, profile interpretation and intent restrictions have no desktop verification here.         |
 
 `compile` and `serialize` remain PDF operations. Augmentation retains the public PDF objects including metadata and image resources. The editable representation does not replicate every PDF concept. Passing a compiled or parsed document also loses the builder’s logical names, grouping and frame declarations.
+
+### Remaining builder limits
+
+- **Text.** Symbol and ZapfDingbats need separate encoding support. The exporter requires installed matching faces, valid WinAnsi text, representable tracking and positive frame geometry. Reflow uses installed metrics and may overset. Blank paragraphs need fixed flow. Area-text editing can prompt about layout changes. Text strokes need solid, positive widths representable at five decimals and default cap, join and miter. Nonuniform or sheared stroke transforms, non-translation text matrices on stroked glyphs and non-default horizontal scaling of strokes are rejected. A uniform outer scale scales the width. Parsed multiline text needs explicit frame intent.
+- **Color.** The PDF builder can describe mode 0 overprint, nonlinear or non-paper tint transforms, gray and ICC-qualified RGB spot alternates, and mixtures of process models. The editable target has no verified faithful mapping for them. Active overprinting requires mode 1 and CMYK or spot paint. Native profile assignment and print appearance remain unverified.
+- **Geometry and layers.** Limits include the 16,382 pt canvas, device hairlines, nonuniform or sheared strokes, processing-step groups, incompatible layer orders and groups crossing layer boundaries. Form instances expand independently. The editable document does not preserve a shared Form definition or PDF page-tree hierarchy. PDF visibility locks and Illustrator artwork locks have different semantics.
+- **Images.** The exporter uses embedded samples and supports a single compatible RGB source profile or CMYK destination. Explicit per-image rendering intents, incompatible profiles and more than 256 MiB of expanded native image samples are rejected. CMYK image appearance and profile behavior still need desktop checks.
+- **Document scope.** PDF metadata and IDs stay on the public side. Editing requires PDF 1.3 or later. Signed or interactive-form documents, pages with annotations, existing Illustrator data and arbitrary object-builder operators are outside this authoring target. JSX has a separate, narrower feature set. Windows, other Illustrator releases and exhaustive combinations remain unverified.
 
 ## Live text inks
 
@@ -49,6 +57,53 @@ Build the package, then run `node packages/mondrian/examples/illustrator-text-in
 M110–M113 opened without observed warnings as live Arial Regular 18 pt text. The tester inserted a character in M110–M112. No missing ink or substitution was observed. M111 looked paler in the public preview than T91. Automated checks independently inspect the named style references, per-run settings and process fallback. Public plate renders measured peak Sea Glass coverage of 102/255 in M111 and M113 and 204/255 in M114.
 
 **First-edit warning.** Entering M114 with the Type tool repeatedly prompted that the text was created in another version and editing might change layout. M117 (spot runs without overprint), M116 (process runs) and M115 (uniform black) gave the same warning. Continuing left “Black Glass Deep” and “Over Plain Glass” on their original two lines by eye in all four. The warning can occur without mixed runs, spot colors or overprint. Its cause remains unresolved. The tester discarded edits. These observations do not establish save/reopen behavior for these inks, plate output on press, color accuracy, other Illustrator versions or Windows.
+
+## Live text strokes and spot alternates
+
+### Illustrator-saved references
+
+All nine supplied PDFs validated and rendered. Each is PDF 1.5 with Illustrator's preserve-editing flag set. T93–T100 share a 240 × 120 pt CMYK artboard, Type layer, one ArialMT 18 pt point story “Coast” and the T90 baseline. Each has three private compression blocks. Character fields 53 and 54 identify the fill and stroke. Fields 56 and 57 switch them on or off. Fields 59 and 60 independently control overprint. The specimens inherit a 1 pt stroke width from field 63. Even a spot **stroke** links to a named style defined with a **fill** paint command. The public pages can draw the same word twice, with a separate clipped stroke pass. Each native document still has one story.
+
+| Reference | Character fill               | 1 pt character stroke        | Overprint |
+| --------- | ---------------------------- | ---------------------------- | --------- |
+| T93       | 100K                         | Process magenta              | Neither   |
+| T94       | 100K                         | Sea Glass 40%                | Neither   |
+| T95       | 100K                         | Process magenta              | Stroke    |
+| T96       | 100K                         | Sea Glass 40%                | Stroke    |
+| T97       | None                         | Sea Glass 40%                | Neither   |
+| T98       | 100K                         | Sea Glass 40%                | Both      |
+| T99       | Sea Glass 40%, RGB alternate | None                         | Neither   |
+| T100      | 100K                         | Sea Glass 40%, RGB alternate | Neither   |
+
+The public and native T94, T96–T100 records agree on the 40% tint. For T99 and T100 the public full RGB alternate is (0, 0.666641, 0.676666), and the native known style uses (0, 0.666641235351563, 0.676666259765625). The native tinted fallback is (0.6, 0.86667, 0.87059). The generated examples instead use the requested (0, 170, 173)/255 and interpolate from paper white, giving (0.6, 0.86667, 0.87137). The CMYK document model stays independent of the swatch model. Legacy CMYK preview operands for RGB spots are approximate. These checks establish neither colorimetric equivalence nor press behavior.
+
+### Independent examples
+
+Run `node packages/mondrian/examples/illustrator-text-strokes.ts output` after building, with an existing output directory. The example uses no Illustrator files. M118–M121 and M124–M130 use `withIllustratorEditing`. Automated tests compare the original page to augmented and rebuilt renders, decode the native story and inspect public paint independently. They cover live builders, parsed PDF input, Node and the browser encoder.
+
+M118–M121 opened in Illustrator 31.0.1 on macOS without opening or first-edit warnings. Selecting characters confirmed Arial Regular 18 pt with 100K fill and 1 pt magenta stroke in M118. M119 removed the fill. M120 kept no fill and changed the stroke to 2 pt. In M121, “Sea Sun Sand” was one 32 pt point label with no fill and magenta strokes of 0.5, 2 and 1 pt respectively. Inserting x inside Sun inherited the heavier stroke and the neighboring words shifted with their styles intact. The edit was discarded.
+
+M124–M130 correspond in order to T94–T100. On macOS Illustrator 31.0.1, all seven opened and allowed character selection without warnings. M124–M128 matched the respective fill, stroke, width and overprint settings in the table. M129 and M130 showed Sea Glass as a spot swatch in RGB mode, R0 G170 B173 in a CMYK document. M129 had 40% fill and no stroke. M130 had 100K fill and a 1 pt 40% stroke. An inserted X in M130 retained its visible outline and the caret indicated 40% Sea Glass at 1 pt. The tester discarded the edit. No M118–M130 save/reopen was tested.
+
+The public Sea Glass plate measured 102/255 peak coverage wherever that ink was used. The Illustrator-saved inputs were inspected via their public streams, public renders and decoded native records. Mondrian’s optional-content selector could not isolate those external inputs for plate rendering.
+
+### Nonlinear tint control
+
+M122 and M123 are ordinary PDFs with no native Illustrator data. Their 749 bytes differ at exactly one byte, the exponent in the Separation's type 2 tint function. Both validated. At 72 dpi the Sea Glass plate measured 102, 204 and 255 out of 255 at the three patch centers in **both** files. The following composite samples are specific to the pinned PDFium renderer.
+
+| Named ink | M122 linear RGB | M123 quadratic RGB |
+| --------- | --------------- | ------------------ |
+| 40%       | 148, 213, 216   | 211, 237, 238      |
+| 80%       | 0, 182, 186     | 72, 194, 197       |
+| 100%      | 0, 170, 173     | 0, 170, 173        |
+
+In the Codex preview and macOS file chooser thumbnails, M123’s first two squares looked lighter. The last looked unchanged. Direct generic PDF import into Illustrator 31.0.1 on macOS opened both without warnings. Each retained the named Sea Glass spot at 40%, 80% and 100%, but the first two patches looked the same between the two imports. This was a visual comparison. Neither was saved. These are import diagnostics, separate from native editing tests.
+
+A quadratic alternate uses 16% of the full process-color change at 40% named ink and 64% at 80%. Substituting those amounts as the Illustrator tint would change the plate. A single rescaled swatch also cannot satisfy both samples. See [PDF 1.7, §§7.10.3 and 8.6.6.4](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf), the [Illustrator SDK custom color style](https://ai-sdk-2020.84.nz/html/struct_a_i_custom_color_style) and [VectorCraft’s paint writer](https://github.com/storytold/vectorcraft/blob/3c87c3f789284dc3651c52eb8b3dd02344dc7c86/crates/eps/src/ai_editing/writer.rs#L1856-L1889). We have no verified native curve encoding. Editable export rejects nonlinear alternates for both builder and parsed inputs. Ordinary PDF export keeps the curve.
+
+### Area-text warning after saving
+
+The tester acknowledged the M114 warning, left the text and artwork unchanged and saved a separate preserving PDF. Entering text after reopen prompted again. The tester canceled and reported the same two visible lines. The resave has one private block, one 185 × 65 pt area frame, an 18 pt first baseline, 18 pt Arial with 24 pt leading, six runs, two Sea Glass styles, overprint on Over and a saved layout cache. Its public page paints 40%, 80% and 40% tints at the expected words. This provides file-level evidence for the styles. No post-reopen typing or reflow was verified. A preserving resave and the presence of a layout cache were insufficient to clear the warning on this setup.
 
 ## Opening view and coordinates
 

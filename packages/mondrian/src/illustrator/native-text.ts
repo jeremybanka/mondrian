@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import {
 	cmyk,
+	type PdfColor,
 	type PdfProcessColor,
 	type PdfSeparationColor,
 } from "../color.ts"
@@ -82,16 +83,21 @@ type SpotName = (color: PdfSeparationColor) => string
 
 // AI11 uses a known style for the live ink and a tinted process fallback
 // in the character data. The reference is a UTF-16 style name, not the ink.
-function spotPaint(color: PdfSeparationColor, name: SpotName) {
-	const full = color.ink.tintTransform.full
+function characterPaint(color: PdfColor, name: SpotName) {
+	if (color.space !== "Separation") return paint(color)
+	const { zero, full } = color.ink.tintTransform
+	// Paper is zero ink in CMYK and white (all ones) in RGB.
+	const alternate = full.components.map((c, i) =>
+		real(zero.components[i]! + (c - zero.components[i]!) * color.tint),
+	)
 	return fields(
 		[99, "/CAITextPaint"],
 		[5, utf(name(color))],
 		[
 			0,
 			fields(
-				[0, "2"],
-				[1, ["1.0", ...full.components.map((c) => real(c * color.tint))]],
+				[0, full.space === "DeviceRGB" ? "1" : "2"],
+				[1, ["1.0", ...alternate]],
 			),
 		],
 	)
@@ -271,16 +277,14 @@ function storyData(
 			[1, real(style.size)],
 			[4, "false"],
 			[5, real(leading(frame))],
-			[
-				53,
-				style.fill.space === "Separation"
-					? spotPaint(style.fill, spotName)
-					: paint(style.fill),
-			],
+			[53, characterPaint(style.fill, spotName)],
 			[92, "0.0"],
 		)
 		if (style.fill.space === "Separation") features.set(56, "true")
-		if (style.paintState?.fillOverprint) {
+		if (
+			style.paintState?.fillOverprint &&
+			(!style.renderingMode || style.renderingMode === 2)
+		) {
 			features.set(59, "true")
 			features.set(91, "0")
 		}
@@ -292,8 +296,10 @@ function storyData(
 			features.set(56, String(style.renderingMode === 2))
 			features.set(57, String(!!style.strokeColor))
 			if (style.strokeColor) {
-				features.set(54, paint(style.strokeColor))
-				features.set(63, "1.0")
+				// The stroke references the same fill-based known style as a glyph fill.
+				features.set(54, characterPaint(style.strokeColor, spotName))
+				if (style.paintState?.strokeOverprint) features.set(60, "true")
+				features.set(63, real(style.strokeWidth ?? 1))
 			}
 		}
 		characters.push(

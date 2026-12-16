@@ -15,17 +15,10 @@ import type {
 } from "../objects.ts"
 import { isKind } from "../parser/syntax.ts"
 import type { ArtworkDocument, ArtworkItem, ArtworkPoint } from "./artwork.ts"
-import {
-	concat,
-	point,
-	PdfPath,
-	type Matrix,
-	type Box,
-	type PaintState,
-} from "./pdf-path.ts"
+import { concat, point, PdfPath, type Matrix, type Box } from "./pdf-path.ts"
 import { PdfText, type PdfArtworkOptions, type TextState } from "./pdf-text.ts"
 
-type State = PaintState & TextState & { clips?: readonly Matrix[] }
+type State = TextState & { clips?: readonly Matrix[] }
 type Value = PdfIndirectValue | undefined
 export interface Context {
 	images: ImageSources

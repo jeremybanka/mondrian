@@ -17,6 +17,12 @@ import {
 	inkLabel,
 	inkParagraph,
 } from "../../../examples/illustrator-text-ink.ts"
+import {
+	characterInks,
+	strokeLabel,
+	strokeRuns,
+	tintSteps,
+} from "../../../examples/illustrator-text-strokes.ts"
 import { visualArtifactOptions } from "./setup.ts"
 
 it("preserves the reviewed Coastal Garden page through public PDF operators alone", async () => {
@@ -167,5 +173,39 @@ it("reviews the public text inks and mixed paragraph without changing the page d
 				Buffer.from(before.pages[0]!.pixels),
 			),
 		).toBe(true)
+	}
+})
+
+it("reviews editable text strokes and the public tint controls", async () => {
+	for (const [name, pdf] of [
+		["process-stroke", strokeLabel(1)],
+		["stroke-only", strokeLabel(1, false)],
+		["two-point", strokeLabel(2, false)],
+		["stroke-runs", strokeRuns()],
+		...characterInks(),
+	] as const) {
+		const augmented = serializePdf(await withIllustratorEditing(pdf))
+		await expect(augmented).toMatchPdfArtifact(
+			"illustrator-" + name,
+			visualArtifactOptions,
+		)
+		const before = await renderPdf(pdf.serialize(), visualArtifactOptions)
+		for (const bytes of [
+			augmented,
+			serializePdf(compileIllustratorPdf(artworkFromPdf(pdf))),
+		]) {
+			const after = await renderPdf(bytes, visualArtifactOptions)
+			expect(
+				Buffer.from(after.pages[0]!.pixels).equals(
+					Buffer.from(before.pages[0]!.pixels),
+				),
+			).toBe(true)
+		}
+	}
+	for (const n of [1, 2]) {
+		await expect(tintSteps(n).serialize()).toMatchPdfArtifact(
+			"illustrator-public-tint-" + n,
+			visualArtifactOptions,
+		)
 	}
 })

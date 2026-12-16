@@ -55,7 +55,10 @@ export interface PdfImagePlacement extends Placement {
 export interface PdfTextStyle {
 	readonly font: PdfFont
 	readonly size: number
+	/** Omitting both paints retains the default text fill. */
 	readonly fill?: PdfColor
+	/** Stroke alone outlines the glyphs. Include fill to paint the interiors too. */
+	readonly stroke?: PdfStroke
 	readonly paintState?: PdfPaintState
 }
 export interface PdfTextFrame {
@@ -159,7 +162,7 @@ export function transformMatrix(
 }
 
 export function textContent(owner: symbol, options: PdfTextOptions) {
-	const { at, font, size, fill, paintState, frame, leading } = options
+	const { at, font, size, fill, stroke, paintState, frame, leading } = options
 	point(at)
 	const lines = options.lines === undefined ? [options.text] : options.lines
 	if (
@@ -196,6 +199,12 @@ export function textContent(owner: symbol, options: PdfTextOptions) {
 			t.font(font, size)
 			if (paintState !== undefined) t.paintState(paintState)
 			if (fill !== undefined) t.fillColor(fill)
+			if (stroke !== undefined) {
+				t.strokeColor(stroke.color)
+					.lineWidth(stroke.width)
+					.lineCap(stroke.cap ?? "butt")
+					.renderingMode(fill === undefined ? 1 : 2)
+			}
 			t.moveText(...at)
 			if (leading !== undefined) t.leading(leading)
 			lines.forEach((line, i) => {

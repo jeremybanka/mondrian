@@ -8,6 +8,12 @@ import {
 	inkParagraph,
 } from "../../examples/illustrator-text-ink.ts"
 import { renderPdfPlateCoverage } from "../../src/testing.ts"
+import {
+	characterInks,
+	strokeLabel,
+	strokeRuns,
+	tintSteps,
+} from "../../examples/illustrator-text-strokes.ts"
 import { compoundProof } from "../../examples/illustrator-from-pdf.ts"
 import { zstdDecompressSync } from "node:zlib"
 import { expect, it } from "vite-plus/test"
@@ -763,7 +769,7 @@ it("rejects unsupported text ink transforms and overprint combinations", async (
 		spot(
 			separation("Harbor", {
 				type: "exponential",
-				zero: rgbInk ? rgb(1, 1, 1) : cmyk(0, 0, 0, 0),
+				zero: rgbInk ? rgb(0, 0, 0) : cmyk(0, 0, 0, 0),
 				full: rgbInk ? rgb(0, 1, 1) : black,
 				exponent,
 			}),
@@ -793,7 +799,7 @@ it("rejects unsupported text ink transforms and overprint combinations", async (
 		)
 		for (const source of [pdf, parsePdf(pdf.serialize())])
 			await expect(withIllustratorEditing(source)).rejects.toThrow(
-				/linear CMYK spot|mode 1 overprint/u,
+				/linear paper-to-CMYK|mode 1 overprint/u,
 			)
 	}
 })
@@ -837,7 +843,7 @@ it("keeps adjacent black runs distinct when only overprint changes", async () =>
 	}
 })
 
-it("rejects active spot strokes and overprinting text strokes", async () => {
+it("rejects mode zero overprint for both spot and process text strokes", async () => {
 	const black = cmyk(0, 0, 0, 1)
 	const ink = separation("Harbor", {
 		type: "exponential",
@@ -850,12 +856,12 @@ it("rejects active spot strokes and overprinting text strokes", async () => {
 		const label = pdf.text((t) => {
 			t.font(pdf.standardFont("Helvetica"), 18).moveText(4, 20).renderingMode(1)
 			if (named) t.spotStroke(ink, 0.5)
-			else
-				t.strokeColor(black).paintState({
-					fillOverprint: false,
-					strokeOverprint: true,
-					overprintMode: 1,
-				})
+			else t.strokeColor(black)
+			t.paintState({
+				fillOverprint: false,
+				strokeOverprint: true,
+				overprintMode: 0,
+			})
 			t.show("Stroke")
 		})
 		pdf.setPages(
@@ -863,7 +869,173 @@ it("rejects active spot strokes and overprinting text strokes", async () => {
 		)
 		for (const source of [pdf, parsePdf(pdf.serialize())])
 			await expect(withIllustratorEditing(source)).rejects.toThrow(
-				named ? /spot stroke/u : /stroke overprint/u,
+				/mode 1 overprint/u,
 			)
+	}
+})
+
+it("writes live process text stroke widths and resets the last run to one point", async () => {
+	for (const [pdf, widths, filled] of [
+		[strokeLabel(1), ["1.0"], true],
+		[strokeLabel(1, false), ["1.0"], false],
+		[strokeLabel(2, false), ["2.0"], false],
+		[strokeRuns(), ["0.5", "2.0", "1.0"], false],
+	] as const) {
+		for (const source of [pdf, parsePdf(pdf.serialize())]) {
+			const art = artworkFromPdf(source)
+			for (const doc of [
+				await withIllustratorEditing(source),
+				compileIllustratorPdf(art),
+				await browserEditing(source),
+			]) {
+				const { native } = extract(serializePdf(doc))
+				const data = engine(native)
+				expect(
+					Array.from(data.matchAll(/\/63 ([\d.]+)/gu), (m) => m[1]),
+				).toEqual(widths)
+				expect(data.match(/\/57 true/gu)).toHaveLength(widths.length)
+				expect(data).toContain(
+					"/56 " +
+						filled +
+						" /57 true /54 << /99 /SimplePaint /0 << /0 2 /1 [ 1.0 0.0 1.0 0.0 0.0 ]",
+				)
+				const item = artworkFromPdf(parsePdf(serializePdf(doc))).layers[0]!
+					.items[0]!
+				if (item.kind !== "pointText") throw new Error("Expected a point label")
+				expect(
+					(item.runs ?? [item]).map((run) => run.strokeWidth ?? 1),
+				).toEqual(widths.map(Number))
+			}
+		}
+	}
+})
+
+it("preserves the named plate amounts while rejecting a nonlinear alternate for editable output", async () => {
+	const linear = tintSteps(1),
+		curve = tintSteps(2)
+	const bytes = (pdf: typeof linear) =>
+		Buffer.from(pdf.serialize()).toString("latin1")
+	expect(bytes(linear).replace("/N 1 ", "/N 2 ")).toBe(bytes(curve))
+	for (const pdf of [linear, curve]) {
+		const parsed = parsePdf(pdf.serialize())
+		expect(validatePdf(parsed)).toEqual([])
+		const { plates } = await renderPdfPlateCoverage(parsed, { resolution: 72 })
+		const page = plates.find((p) => p.name === "Sea Glass")!.pages[0]!
+		expect(
+			[50, 150, 250].map((x) => 255 - page.samples[page.width * 50 + x]!),
+		).toEqual([102, 204, 255])
+		for (const source of [pdf, parsed]) {
+			if (pdf === curve)
+				await expect(withIllustratorEditing(source)).rejects.toThrow(
+					/linear paper-to-process/u,
+				)
+			else expect(validatePdf(await withIllustratorEditing(source))).toEqual([])
+		}
+	}
+})
+
+it("separates character stroke ink, tinted alternate, visibility and both overprint flags", async () => {
+	for (const [name, pdf] of characterInks()) {
+		// The requested B=173/255 gives 0.87137 when tinted. T99/T100
+		// themselves stored a slightly different B endpoint and fallback.
+		const rgbAlternate = name.includes("rgb")
+		const hasFill = name !== "M127-spot-only"
+		const hasStroke = name !== "M129-rgb-fill"
+		const spotInk = name !== "M125-process-overprint"
+		const both = name === "M128-both-overprint"
+		const overprint = name.endsWith("overprint")
+		for (const source of [pdf, parsePdf(pdf.serialize())]) {
+			const art = artworkFromPdf(source)
+			for (const file of [
+				await withIllustratorEditing(source),
+				compileIllustratorPdf(art),
+				await browserEditing(source),
+			]) {
+				const { native } = extract(serializePdf(file))
+				expect(native).toContain("%AI9_ColorModel: 2")
+				const data = engine(native)
+				expect(data.includes("/59 true")).toBe(both)
+				expect(data.includes("/60 true")).toBe(overprint)
+				expect(data.includes("/57 true")).toBe(hasStroke)
+				expect(data.includes("/56 false")).toBe(!hasFill)
+				if (spotInk) {
+					expect(data).toContain(
+						(hasStroke ? "/54" : "/53") + " << /99 " + styleRef(1),
+					)
+					expect(data).toContain(
+						rgbAlternate
+							? "/0 1 /1 [ 1.0 0.6 0.86667 0.87137 ]"
+							: "/0 2 /1 [ 1.0 0.4 0.0 0.16 0.0 ]",
+					)
+					expect(native).toContain(
+						rgbAlternate ? "(Sea Glass) 0.6 1 Xx" : "(Sea Glass) 0.6 x",
+					)
+				} else expect(data).not.toContain("/CAITextPaint")
+				// Inspect the public page independently of the embedded text engine.
+				const item = artworkFromPdf(parsePdf(serializePdf(file))).layers[0]!
+					.items[0]!
+				if (item.kind !== "pointText") throw new Error("Expected Coast")
+				expect(item.renderingMode ?? 0).toBe(hasStroke ? (hasFill ? 2 : 1) : 0)
+				expect(!!item.paintState?.strokeOverprint).toBe(overprint)
+				expect(!!item.paintState?.fillOverprint).toBe(both)
+				if (spotInk)
+					expect(hasStroke ? item.strokeColor : item.fill).toMatchObject({
+						space: "Separation",
+						tint: 0.4,
+						ink: {
+							name: "Sea Glass",
+							tintTransform: {
+								full: { space: rgbAlternate ? "DeviceRGB" : "DeviceCMYK" },
+							},
+						},
+					})
+			}
+		}
+	}
+})
+
+it("keeps one style for a shared fill and stroke ink while toggling per-run overprint", async () => {
+	const pdf = createPdfDocument()
+	const ink = separation("Tide (blue)", {
+		type: "exponential",
+		zero: cmyk(0, 0, 0, 0),
+		full: cmyk(1, 0, 0.4, 0),
+		exponent: 1,
+	})
+	const state = {
+		fillOverprint: false,
+		strokeOverprint: true,
+		overprintMode: 1,
+	} as const
+	const label = pdf.text((t) =>
+		t
+			.font(pdf.standardFont("Helvetica"), 20)
+			.moveText(4, 22)
+			.spotFill(ink, 0.4)
+			.spotStroke(ink, 0.4)
+			.renderingMode(2)
+			.paintState(state)
+			.show("Over ")
+			.paintState({ ...state, strokeOverprint: false })
+			.show("Plain"),
+	)
+	pdf.setPages(
+		pdf.page({ mediaBox: rectangle(0, 0, 200, 80), content: [label] }),
+	)
+	for (const source of [pdf, parsePdf(pdf.serialize())]) {
+		const rebuilt = compileIllustratorPdf(artworkFromPdf(source))
+		const { native } = extract(serializePdf(rebuilt))
+		expect(native.match(/\/KnownStyle :/gu)).toHaveLength(1)
+		expect(native).toContain("(Tide \\(blue\\)) 0.6 x")
+		const data = engine(native)
+		expect(data.split(styleRef(1))).toHaveLength(5)
+		expect(data.match(/\/60 true/gu)).toHaveLength(1)
+		const item = artworkFromPdf(parsePdf(serializePdf(rebuilt))).layers[0]!
+			.items[0]!
+		if (item.kind !== "pointText") throw new Error("Expected a point label")
+		expect(item.runs?.map((r) => !!r.paintState?.strokeOverprint)).toEqual([
+			true,
+			false,
+		])
 	}
 })

@@ -166,6 +166,12 @@ function encodeRecords(
 					case "paintState":
 						result += colors.encode(operation)
 						break
+					case "lineWidth":
+						result += `${number(operation.width)} w\n`
+						break
+					case "lineCap":
+						result += `${{ butt: 0, round: 1, square: 2 }[operation.cap]} J\n`
+						break
 					case "renderingMode":
 						result += `${operation.mode} Tr\n`
 						break

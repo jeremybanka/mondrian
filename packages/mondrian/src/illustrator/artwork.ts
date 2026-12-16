@@ -3,7 +3,6 @@ import {
 	fillColor,
 	paintState,
 	type PdfColor,
-	type PdfProcessColor,
 	type PdfPaintState,
 } from "../color.ts"
 
@@ -40,7 +39,7 @@ export interface ArtworkTextStyle {
 	readonly font: string
 	readonly size: number
 	readonly fill: PdfColor
-	/** CMYK and spot fills support mode 1 overprinting. */
+	/** CMYK and spot fills and strokes support independent mode 1 overprinting. */
 	readonly paintState?: PdfPaintState
 	/** Added space after each character and space, in points. */
 	readonly characterSpacing?: number
@@ -49,7 +48,9 @@ export interface ArtworkTextStyle {
 	readonly rise?: number
 	/** 0 fill, 1 stroke, 2 both, 3 invisible. */
 	readonly renderingMode?: 0 | 1 | 2 | 3
-	readonly strokeColor?: PdfProcessColor
+	readonly strokeColor?: PdfColor
+	/** In points, defaulting to 1 when a stroke is active. */
+	readonly strokeWidth?: number
 }
 export interface ArtworkTextRun extends ArtworkTextStyle {
 	/** UTF-16 length, counting one separator between lines. */
@@ -191,40 +192,48 @@ function validateStyle(style: ArtworkTextStyle, path: string) {
 	label(style.font, path + ".font")
 	positive(style.size, path + ".size")
 	color(style.fill, path + ".fill")
-	if (style.strokeColor) {
+	if (style.strokeWidth !== undefined) {
+		check(!!style.strokeColor, path, "a stroke color for the text stroke width")
+		positive(style.strokeWidth, path + ".strokeWidth")
 		check(
-			["DeviceRGB", "DeviceCMYK", "DeviceGray"].includes(
-				style.strokeColor.space,
-			),
+			// Tolerate floating point noise from a uniform scale, never a hairline.
+			Math.abs(Number(style.strokeWidth.toFixed(5)) - style.strokeWidth) <=
+				Number.EPSILON * style.strokeWidth * 4,
 			path,
-			"a process text stroke",
-		)
-		color(style.strokeColor, path + ".strokeColor")
-	}
-	if (style.fill.space === "Separation") {
-		const { zero, full, exponent, sourceProfile } = style.fill.ink.tintTransform
-		check(
-			full.space === "DeviceCMYK" &&
-				!sourceProfile &&
-				exponent === 1 &&
-				zero.components.every((c) => c === 0) &&
-				!style.renderingMode,
-			path,
-			"a fill-only linear CMYK spot tint on live text",
+			"text stroke width representable to five decimal places",
 		)
 	}
-	if (style.paintState) {
-		paintState(style.paintState)
-		if (style.paintState.strokeOverprint && style.strokeColor)
-			throw new TypeError(path + ": unsupported live text stroke overprint")
-		if (style.paintState.fillOverprint)
+	if (style.strokeColor) color(style.strokeColor, path + ".strokeColor")
+	const state = style.paintState
+	if (state) paintState(state)
+	for (const [ink, overprint] of [
+		[
+			style.fill,
+			state?.fillOverprint &&
+				(!style.renderingMode || style.renderingMode === 2),
+		],
+		[style.strokeColor, state?.strokeOverprint],
+	] as const) {
+		if (!ink) continue
+		if (ink.space === "Separation") {
+			const { zero, full, exponent, sourceProfile } = ink.ink.tintTransform
 			check(
-				style.paintState.overprintMode === 1 &&
-					(style.fill.space === "DeviceCMYK" ||
-						style.fill.space === "Separation") &&
-					!style.renderingMode,
+				full.space !== "DeviceGray" &&
+					!sourceProfile &&
+					exponent === 1 &&
+					zero.components.every(
+						(c) => c === (full.space === "DeviceRGB" ? 1 : 0),
+					),
 				path,
-				"mode 1 overprint on a CMYK or spot text fill",
+				"a linear paper-to-CMYK or paper-to-RGB spot tint on live text",
+			)
+		}
+		if (overprint)
+			check(
+				state?.overprintMode === 1 &&
+					(ink.space === "DeviceCMYK" || ink.space === "Separation"),
+				path,
+				"mode 1 overprint on CMYK or spot text paint",
 			)
 	}
 	for (const key of ["rise", "characterSpacing", "wordSpacing"] as const)

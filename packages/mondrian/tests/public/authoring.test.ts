@@ -20,6 +20,7 @@ import {
 	type PdfContent,
 } from "mondrian.pdf"
 import {
+	withIllustratorEditing,
 	artworkFromPdf,
 	compileIllustratorPdf,
 	serializeIllustratorScript,
@@ -485,4 +486,117 @@ it("carries legacy leading through page scopes while keeping declarative labels 
 		leading: 20,
 		lines: ["One", "Two"],
 	})
+})
+
+it("declares outlined labels and filled area text with a shared stroke and no paint leakage", async () => {
+	const pdf = createPdfDocument()
+	const font = pdf.standardFont("Helvetica")
+	const stroke = { width: 0.75, color: rgb(1, 0, 0) }
+	const style: PdfTextStyle = { font, size: 10, stroke }
+	const first = pdf.text({ ...style, at, text: "Outline" })
+	const second = pdf.text({
+		...style,
+		fill,
+		at: [10, 100],
+		lines: ["First", "Second"],
+		leading: 12,
+		frame,
+	})
+	stroke.width = 3
+	pdf.setPages(
+		pdf.page({
+			mediaBox,
+			content: [
+				first,
+				second,
+				pdf.text({ font, size: 10, at: [10, 20], text: "Default" }),
+			],
+		}),
+	)
+	for (const source of [pdf, parsePdf(pdf.serialize())]) {
+		const opts = {
+			areaText: ({ lines }: { lines: readonly string[] }) =>
+				lines.length > 1 ? frame : null,
+		}
+		const items = artworkFromPdf(source, opts).layers[0]!.items
+		expect(items).toMatchObject([
+			{
+				kind: "pointText",
+				renderingMode: 1,
+				strokeColor: stroke.color,
+				strokeWidth: 0.75,
+			},
+			{
+				kind: "areaText",
+				renderingMode: 2,
+				fill,
+				strokeColor: stroke.color,
+				strokeWidth: 0.75,
+			},
+			{ kind: "pointText", fill: gray(0) },
+		])
+		expect(items[2]).not.toHaveProperty("strokeColor")
+		expect(items[2]).not.toHaveProperty("strokeWidth")
+		expect(validatePdf(await withIllustratorEditing(source, opts))).toEqual([])
+	}
+})
+
+it("distinguishes valid PDF line settings from representable live text strokes", async () => {
+	const pdf = createPdfDocument()
+	const label = {
+		font: pdf.standardFont("Helvetica"),
+		at,
+		size: 10,
+		text: "Type",
+	}
+	for (const width of [NaN, -1, Infinity])
+		expect(() =>
+			pdf.text({ ...label, stroke: { width, color: fill } }),
+		).toThrow(/line width/u)
+	expect(() =>
+		pdf.text({
+			...label,
+			stroke: { width: 1, color: fill, cap: "bad" as "butt" },
+		}),
+	).toThrow(/line cap/u)
+	for (const [stroke, reason] of [
+		[{ width: 0, color: fill }, /hairline/u],
+		[{ width: 0.123456, color: fill }, /five decimal places/u],
+		[{ width: 1, color: fill, cap: "round" }, /non-default text stroke/u],
+	] as const) {
+		pdf.setPages(
+			pdf.page({ mediaBox, content: [pdf.text({ ...label, stroke })] }),
+		)
+		const parsed = parsePdf(pdf.serialize())
+		expect(validatePdf(parsed)).toEqual([])
+		for (const source of [pdf, parsed])
+			await expect(withIllustratorEditing(source)).rejects.toThrow(reason)
+	}
+})
+
+it("scales a stroke by the graphics transform and rejects anisotropic outlines", async () => {
+	const pdf = createPdfDocument()
+	const text = pdf.text({
+		font: pdf.standardFont("Helvetica"),
+		size: 12,
+		at,
+		text: "T",
+		stroke: { width: 0.75, color: fill },
+	})
+	for (const scale of [2, [2, 0.5]] as const) {
+		pdf.setPages(
+			pdf.page({ mediaBox, content: [pdf.transform({ scale }, [text])] }),
+		)
+		for (const source of [pdf, parsePdf(pdf.serialize())]) {
+			if (scale === 2)
+				expect(artworkFromPdf(source).layers[0]!.items[0]).toMatchObject({
+					size: 24,
+					strokeWidth: 1.5,
+				})
+			else
+				await expect(withIllustratorEditing(source)).rejects.toThrow(
+					/nonuniform/u,
+				)
+		}
+	}
 })

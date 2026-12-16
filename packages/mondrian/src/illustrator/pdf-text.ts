@@ -6,8 +6,14 @@ import type {
 	ArtworkTextRun,
 	ArtworkTextStyle,
 } from "./artwork.ts"
-import type { PdfColor, PdfPaintState } from "../color.ts"
-import { concat, identity, type Matrix } from "./pdf-path.ts"
+import type { PdfColor } from "../color.ts"
+import {
+	concat,
+	identity,
+	strokeStyle,
+	type Matrix,
+	type PaintState,
+} from "./pdf-path.ts"
 
 export interface PdfArtworkText {
 	/** Zero-based artboard index. */
@@ -35,26 +41,20 @@ export interface PdfArtworkOptions {
 type MutableStyle = {
 	-readonly [K in keyof ArtworkTextStyle]: ArtworkTextStyle[K]
 }
-export interface TextState extends Pick<
-	MutableStyle,
-	| "characterSpacing"
-	| "wordSpacing"
-	| "rise"
-	| "horizontalScale"
-	| "renderingMode"
-> {
+export interface TextState
+	extends
+		PaintState,
+		Pick<
+			MutableStyle,
+			| "characterSpacing"
+			| "wordSpacing"
+			| "rise"
+			| "horizontalScale"
+			| "renderingMode"
+		> {
 	font?: string
 	size: number
 	leading: number
-	fill: PdfColor
-	stroke: PdfColor
-	paintState?: PdfPaintState
-	width: number
-	cap: string
-	join: number
-	miter: number
-	dashed: boolean
-	matrix: Matrix
 }
 
 interface Line {
@@ -117,23 +117,17 @@ export class PdfText {
 		const last = this.lines.at(-1)
 		const size = state.size * scale
 		const stroked = state.renderingMode === 1 || state.renderingMode === 2
+		const stroke = stroked ? strokeStyle(state) : undefined
 		if (
-			stroked &&
-			(state.width !== 1 ||
-				state.cap !== "butt" ||
-				state.join !== 0 ||
-				state.miter !== 10 ||
-				state.dashed ||
+			stroke &&
+			(stroke.cap !== "butt" ||
 				this.matrix[0] !== 1 ||
 				this.matrix[1] !== 0 ||
 				this.matrix[2] !== 0 ||
 				this.matrix[3] !== 1 ||
-				scale !== 1 ||
-				(state.horizontalScale && state.horizontalScale !== 100))
+				(state.horizontalScale !== undefined && state.horizontalScale !== 100))
 		)
 			throw new TypeError("Unsupported transformed or non-default text stroke")
-		if (stroked && state.stroke.space === "Separation")
-			throw new TypeError("Unsupported spot stroke on live text")
 		const style: ArtworkTextStyle = {
 			font: state.font,
 			size,
@@ -151,8 +145,11 @@ export class PdfText {
 				? { horizontalScale: state.horizontalScale }
 				: {}),
 			...(state.renderingMode ? { renderingMode: state.renderingMode } : {}),
-			...(stroked && state.stroke.space !== "Separation"
-				? { strokeColor: state.stroke }
+			...(stroke
+				? {
+						strokeColor: stroke.color,
+						...(stroke.width === 1 ? {} : { strokeWidth: stroke.width }),
+					}
 				: {}),
 		}
 		const text = winAnsi.decode(bytes)
@@ -248,6 +245,7 @@ export class PdfText {
 						!sameFill(run.fill, style.fill) ||
 						run.paintState !== style.paintState ||
 						run.strokeColor !== style.strokeColor ||
+						run.strokeWidth !== style.strokeWidth ||
 						run.renderingMode !== style.renderingMode ||
 						run.horizontalScale !== style.horizontalScale ||
 						run.rise !== style.rise ||

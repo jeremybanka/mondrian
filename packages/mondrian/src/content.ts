@@ -47,7 +47,13 @@ export type StandardFontName =
 
 type PdfImageBitsPerComponent = 8
 
-export interface PdfTextBuilder extends PdfColorBuilder<PdfTextBuilder> {
+interface StrokeBuilder<T> {
+	lineWidth(width: number): T
+	lineCap(cap: "butt" | "round" | "square"): T
+}
+
+export interface PdfTextBuilder
+	extends PdfColorBuilder<PdfTextBuilder>, StrokeBuilder<PdfTextBuilder> {
 	/** PDF text rendering mode: 0 fill, 1 stroke, 2 both, 3 invisible. Clipping is unsupported. */
 	renderingMode(mode: 0 | 1 | 2 | 3): PdfTextBuilder
 	font(font: PdfFont, size: number): PdfTextBuilder
@@ -69,7 +75,10 @@ export interface PdfTextBuilder extends PdfColorBuilder<PdfTextBuilder> {
 	rise(value: number): PdfTextBuilder
 }
 
-export interface PdfGraphicsBuilder extends PdfColorBuilder<PdfGraphicsBuilder> {
+export interface PdfGraphicsBuilder
+	extends
+		PdfColorBuilder<PdfGraphicsBuilder>,
+		StrokeBuilder<PdfGraphicsBuilder> {
 	concatMatrix(
 		a: number,
 		b: number,
@@ -78,8 +87,6 @@ export interface PdfGraphicsBuilder extends PdfColorBuilder<PdfGraphicsBuilder> 
 		e: number,
 		f: number,
 	): PdfGraphicsBuilder
-	lineWidth(width: number): PdfGraphicsBuilder
-	lineCap(cap: "butt" | "round" | "square"): PdfGraphicsBuilder
 	curveTo(
 		x1: number,
 		y1: number,
@@ -109,7 +116,12 @@ export interface PdfGraphicsBuilder extends PdfColorBuilder<PdfGraphicsBuilder> 
 	): PdfGraphicsBuilder
 }
 
+type StrokeOperation =
+	| Readonly<{ op: "lineWidth"; width: number }>
+	| Readonly<{ op: "lineCap"; cap: "butt" | "round" | "square" }>
+
 export type PdfTextOperation =
+	| StrokeOperation
 	| PdfColorOperation
 	| Readonly<{ op: "renderingMode"; mode: 0 | 1 | 2 | 3 }>
 	| Readonly<{
@@ -161,7 +173,7 @@ export type PdfTextOperation =
 
 type PdfGraphicsOperation =
 	| PdfColorOperation
-	| Readonly<{ op: "lineCap"; cap: "butt" | "round" | "square" }>
+	| StrokeOperation
 	| Readonly<{ op: "curveTo"; points: readonly number[] }>
 	| Readonly<{
 			op: "concatMatrix"
@@ -171,10 +183,6 @@ type PdfGraphicsOperation =
 			d: number
 			e: number
 			f: number
-	  }>
-	| Readonly<{
-			op: "lineWidth"
-			width: number
 	  }>
 	| Readonly<{
 			op: "moveTo"
@@ -824,6 +832,31 @@ function validateScanHeader(
 	}
 }
 
+function strokeBuilder<T>(
+	use: () => void,
+	push: (op: StrokeOperation) => void,
+	current: () => T,
+): StrokeBuilder<T> {
+	return {
+		lineWidth(width: number): T {
+			use()
+			assertFinite(width, "PDF line width")
+			if (width < 0) {
+				throw new RangeError("PDF line width cannot be negative")
+			}
+
+			push(Object.freeze({ op: "lineWidth", width }))
+			return current()
+		},
+		lineCap(cap: "butt" | "round" | "square"): T {
+			use()
+			if (cap !== "butt" && cap !== "round" && cap !== "square")
+				throw new TypeError("Unknown PDF line cap")
+			push(Object.freeze({ op: "lineCap", cap }))
+			return current()
+		},
+	}
+}
 export function createTextContent(
 	owner: symbol,
 	callback: (text: PdfTextBuilder) => void,
@@ -846,6 +879,11 @@ export function createTextContent(
 	}
 
 	builder = Object.freeze({
+		...strokeBuilder(
+			use,
+			(op) => operations.push(op),
+			() => builder,
+		),
 		...colorBuilder(
 			use,
 			(operation) => operations.push(operation),
@@ -996,6 +1034,11 @@ export function createGraphicsContent(
 	}
 
 	builder = Object.freeze({
+		...strokeBuilder(
+			use,
+			(op) => operations.push(op),
+			() => builder,
+		),
 		...colorBuilder(
 			use,
 			(operation) => operations.push(operation),
@@ -1022,23 +1065,6 @@ export function createGraphicsContent(
 					f,
 				}),
 			)
-			return builder
-		},
-		lineWidth(width: number): PdfGraphicsBuilder {
-			use()
-			assertFinite(width, "PDF line width")
-			if (width < 0) {
-				throw new RangeError("PDF line width cannot be negative")
-			}
-
-			operations.push(Object.freeze({ op: "lineWidth", width }))
-			return builder
-		},
-		lineCap(cap: "butt" | "round" | "square"): PdfGraphicsBuilder {
-			use()
-			if (cap !== "butt" && cap !== "round" && cap !== "square")
-				throw new TypeError("Unknown PDF line cap")
-			operations.push(Object.freeze({ op: "lineCap", cap }))
 			return builder
 		},
 		curveTo(

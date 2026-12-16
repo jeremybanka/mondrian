@@ -44,7 +44,7 @@ export interface PaintState {
 	paintState?: PdfPaintState
 }
 
-function strokeStyle(s: PaintState) {
+export function strokeStyle(s: PaintState) {
 	const [a, b, c, d] = s.matrix
 	const scale = Math.hypot(a, b)
 	if (

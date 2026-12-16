@@ -118,16 +118,9 @@ export class PdfText {
 		const size = state.size * scale
 		const stroked = state.renderingMode === 1 || state.renderingMode === 2
 		const stroke = stroked ? strokeStyle(state) : undefined
-		if (
-			stroke &&
-			(stroke.cap !== "butt" ||
-				this.matrix[0] !== 1 ||
-				this.matrix[1] !== 0 ||
-				this.matrix[2] !== 0 ||
-				this.matrix[3] !== 1 ||
-				(state.horizontalScale !== undefined && state.horizontalScale !== 100))
-		)
-			throw new TypeError("Unsupported transformed or non-default text stroke")
+		// A text matrix scales the glyphs, not the PDF line width. strokeStyle
+		// accounts for the outer graphics transform alone. Artwork validation
+		// checks the remaining linear transform on every stroked story.
 		const style: ArtworkTextStyle = {
 			font: state.font,
 			size,
@@ -148,6 +141,7 @@ export class PdfText {
 			...(stroke
 				? {
 						strokeColor: stroke.color,
+						...(stroke.cap === "butt" ? {} : { strokeCap: stroke.cap }),
 						...(stroke.width === 1 ? {} : { strokeWidth: stroke.width }),
 					}
 				: {}),
@@ -246,6 +240,7 @@ export class PdfText {
 						run.paintState !== style.paintState ||
 						run.strokeColor !== style.strokeColor ||
 						run.strokeWidth !== style.strokeWidth ||
+						run.strokeCap !== style.strokeCap ||
 						run.renderingMode !== style.renderingMode ||
 						run.horizontalScale !== style.horizontalScale ||
 						run.rise !== style.rise ||

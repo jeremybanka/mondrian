@@ -51,6 +51,8 @@ export interface ArtworkTextStyle {
 	readonly strokeColor?: PdfColor
 	/** In points, defaulting to 1 when a stroke is active. */
 	readonly strokeWidth?: number
+	/** Line cap on stroked glyphs. Defaults to butt. */
+	readonly strokeCap?: "butt" | "round" | "square"
 }
 export interface ArtworkTextRun extends ArtworkTextStyle {
 	/** UTF-16 length, counting one separator between lines. */
@@ -192,6 +194,13 @@ function validateStyle(style: ArtworkTextStyle, path: string) {
 	label(style.font, path + ".font")
 	positive(style.size, path + ".size")
 	color(style.fill, path + ".fill")
+	if (style.strokeCap !== undefined)
+		check(
+			!!style.strokeColor &&
+				["butt", "round", "square"].includes(style.strokeCap),
+			path + ".strokeCap",
+			"a butt, round or square cap on a text stroke",
+		)
 	if (style.strokeWidth !== undefined) {
 		check(!!style.strokeColor, path, "a stroke color for the text stroke width")
 		positive(style.strokeWidth, path + ".strokeWidth")
@@ -239,8 +248,19 @@ function validateStyle(style: ArtworkTextStyle, path: string) {
 	for (const key of ["rise", "characterSpacing", "wordSpacing"] as const)
 		if (style[key] !== undefined)
 			check(Number.isFinite(style[key]), path + "." + key, "a finite number")
-	if (style.horizontalScale !== undefined)
+	if (style.horizontalScale !== undefined) {
 		positive(style.horizontalScale, path + ".horizontalScale")
+		if (style.strokeColor) {
+			const factor = style.horizontalScale / 100
+			check(
+				factor > 0 &&
+					Math.abs(Number(factor.toFixed(5)) - factor) <=
+						Number.EPSILON * factor * 4,
+				path + ".horizontalScale",
+				"a text stroke scale factor representable to five decimal places",
+			)
+		}
+	}
 	const mode = style.renderingMode ?? 0
 	check(
 		[0, 1, 2, 3].includes(mode) &&
@@ -339,6 +359,21 @@ function validateItem(item: ArtworkItem, path: string, depth: number) {
 					count += run.length
 				}
 				check(count === lines.join(" ").length, path, "runs covering all text")
+			}
+			if (
+				item.transform &&
+				(item.strokeColor || item.runs?.some((run) => run.strokeColor))
+			) {
+				// The native frame transforms the pen too. Only an isometry
+				// preserves the width after folding uniform scale into type size.
+				const [a, b, c, d] = item.transform
+				check(
+					Math.abs(Math.hypot(a, b) - 1) <= 1e-10 &&
+						Math.abs(Math.hypot(c, d) - 1) <= 1e-10 &&
+						Math.abs(a * c + b * d) <= 1e-10,
+					path + ".transform",
+					"a rotation or reflection for stroked text after scaling the font",
+				)
 			}
 			if (item.kind === "areaText") {
 				check(

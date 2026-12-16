@@ -14,6 +14,10 @@ import {
 	strokeRuns,
 	tintSteps,
 } from "../../examples/illustrator-text-strokes.ts"
+import {
+	strokeTransform,
+	strokeTransforms,
+} from "../../examples/illustrator-text-transforms.ts"
 import { compoundProof } from "../../examples/illustrator-from-pdf.ts"
 import { zstdDecompressSync } from "node:zlib"
 import { expect, it } from "vite-plus/test"
@@ -1037,5 +1041,95 @@ it("keeps one style for a shared fill and stroke ink while toggling per-run over
 			true,
 			false,
 		])
+	}
+})
+
+it("keeps glyph transforms independent of the pen for live, parsed and regenerated stories", async () => {
+	for (const [, kind] of strokeTransforms) {
+		const pdf = strokeTransform(kind)
+		for (const source of [pdf, parsePdf(pdf.serialize())]) {
+			const art = artworkFromPdf(source)
+			for (const doc of [
+				await withIllustratorEditing(source),
+				compileIllustratorPdf(art),
+				await browserEditing(source),
+			]) {
+				const bytes = serializePdf(doc)
+				const data = engine(extract(bytes).native)
+				const items = artworkFromPdf(parsePdf(bytes)).layers[0]!.items
+				const widths = Array.from(data.matchAll(/\/63 ([0-9.]+)/gu), (m) =>
+					Number(m[1]),
+				)
+				expect(widths).toEqual(
+					kind === "scale"
+						? [1, 1, 2]
+						: kind === "rotation"
+							? [1, 1]
+							: [1, 1, 1],
+				)
+				if (kind === "rotation") {
+					expect(items).toMatchObject([
+						{ size: 24, at: [55, 32], transform: [0, 1, -1, 0] },
+						{ size: 24, at: [110, 32], transform: [0.8, 0.6, -0.6, 0.8] },
+					])
+					expect(data).toContain("/2 [ 0.0 -1.0 1.0 0.0 ")
+					expect(data).toContain("/2 [ 0.8 -0.6 0.6 0.8 ")
+				} else if (kind === "scale") {
+					expect(items).toMatchObject([
+						{ size: 32, at: [24, 132] },
+						{ size: 32, at: [24, 80] },
+						{ size: 32, at: [24, 28], strokeWidth: 2 },
+					])
+					expect(
+						data.match(/\/1 32\.0 \/4 false/gu)?.length,
+					).toBeGreaterThanOrEqual(3)
+				} else if (kind === "width") {
+					expect(items).toMatchObject([
+						{ horizontalScale: 75 },
+						{ size: 32 },
+						{ horizontalScale: 125 },
+					])
+					expect(data).toContain("/6 0.75")
+					expect(data).toContain("/6 1.25")
+				} else {
+					const first = items[0]!
+					if (first.kind !== "pointText")
+						throw new Error("Expected a point label")
+					expect(first.runs?.map((r) => r.strokeCap ?? "butt")).toEqual([
+						"round",
+						"square",
+						"butt",
+					])
+					expect(data).toContain("/61 1 /63 1.0")
+					expect(data).toContain("/61 2 /63 1.0")
+				}
+			}
+		}
+	}
+})
+
+it("rejects distortion in text matrices even when only a later run has a stroke", async () => {
+	for (const [a, c, d, width] of [
+		[2, 0, 0.5, 100],
+		[1, 0.25, 1, 100],
+		[1, 0, 1, 75.0001],
+	] as const) {
+		const pdf = createPdfDocument()
+		const label = pdf.text((t) =>
+			t
+				.font(pdf.standardFont("Helvetica"), 12)
+				.setTextMatrix(a, 0, c, d, 20, 30)
+				.show("A")
+				.horizontalScale(width)
+				.renderingMode(1)
+				.show("B"),
+		)
+		pdf.setPages(
+			pdf.page({ mediaBox: rectangle(0, 0, 120, 60), content: [label] }),
+		)
+		for (const source of [pdf, parsePdf(pdf.serialize())])
+			await expect(withIllustratorEditing(source)).rejects.toThrow(
+				width === 100 ? /rotation or reflection/u : /scale factor/u,
+			)
 	}
 })

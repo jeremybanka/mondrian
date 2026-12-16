@@ -299,6 +299,11 @@ function storyData(
 				// The stroke references the same fill-based known style as a glyph fill.
 				features.set(54, characterPaint(style.strokeColor, spotName))
 				if (style.paintState?.strokeOverprint) features.set(60, "true")
+				if (style.strokeCap)
+					features.set(
+						61,
+						String({ butt: 0, round: 1, square: 2 }[style.strokeCap]),
+					)
 				features.set(63, real(style.strokeWidth ?? 1))
 			}
 		}

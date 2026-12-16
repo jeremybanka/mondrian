@@ -559,10 +559,25 @@ it("distinguishes valid PDF line settings from representable live text strokes",
 			stroke: { width: 1, color: fill, cap: "bad" as "butt" },
 		}),
 	).toThrow(/line cap/u)
+	for (const cap of ["round", "square"] as const) {
+		pdf.setPages(
+			pdf.page({
+				mediaBox,
+				content: [
+					pdf.text({ ...label, stroke: { color: fill, width: 1, cap } }),
+				],
+			}),
+		)
+		for (const source of [pdf, parsePdf(pdf.serialize())]) {
+			expect(artworkFromPdf(source).layers[0]!.items[0]).toMatchObject({
+				strokeCap: cap,
+			})
+			await expect(withIllustratorEditing(source)).resolves.toBeDefined()
+		}
+	}
 	for (const [stroke, reason] of [
 		[{ width: 0, color: fill }, /hairline/u],
 		[{ width: 0.123456, color: fill }, /five decimal places/u],
-		[{ width: 1, color: fill, cap: "round" }, /non-default text stroke/u],
 	] as const) {
 		pdf.setPages(
 			pdf.page({ mediaBox, content: [pdf.text({ ...label, stroke })] }),

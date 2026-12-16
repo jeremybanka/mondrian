@@ -96,8 +96,11 @@ export function compileArtworkPdf(
 						fonts.set(face, font)
 					}
 					t.font(font, style.size).fillColor(style.fill)
-					if (style.strokeColor)
+					if (style.strokeColor) {
 						t.strokeColor(style.strokeColor).lineWidth(style.strokeWidth ?? 1)
+						if (item.runs || style.strokeCap)
+							t.lineCap(style.strokeCap ?? "butt")
+					}
 					if (item.runs || style.characterSpacing)
 						t.characterSpacing(style.characterSpacing ?? 0)
 					if (item.runs || style.wordSpacing)

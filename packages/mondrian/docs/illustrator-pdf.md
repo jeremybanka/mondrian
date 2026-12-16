@@ -26,7 +26,7 @@ The table covers the semantic PDF builder and its text, graphics and color callb
 
 ### Remaining builder limits
 
-- **Text.** Symbol and ZapfDingbats need separate encoding support. The exporter requires installed matching faces, valid WinAnsi text, representable tracking and positive frame geometry. Reflow uses installed metrics and may overset. Blank paragraphs need fixed flow. Area-text editing can prompt about layout changes. Text strokes need solid, positive widths representable at five decimals and default cap, join and miter. Nonuniform or sheared stroke transforms, non-translation text matrices on stroked glyphs and non-default horizontal scaling of strokes are rejected. A uniform outer scale scales the width. Parsed multiline text needs explicit frame intent.
+- **Text.** Symbol and ZapfDingbats need separate encoding support. The exporter requires installed matching faces, valid WinAnsi text, representable tracking and positive frame geometry. Reflow uses installed metrics and may overset. Blank paragraphs need fixed flow. Area-text editing can prompt about layout changes. Live text strokes need solid, positive widths representable at five decimals, default joins and default miter limits. Use horizontal character scaling for width changes. Nonuniform and sheared stroke matrices are rejected. Parsed multiline text needs explicit frame intent.
 - **Color.** The PDF builder can describe mode 0 overprint, nonlinear or non-paper tint transforms, gray and ICC-qualified RGB spot alternates, and mixtures of process models. The editable target has no verified faithful mapping for them. Active overprinting requires mode 1 and CMYK or spot paint. Native profile assignment and print appearance remain unverified.
 - **Geometry and layers.** Limits include the 16,382 pt canvas, device hairlines, nonuniform or sheared strokes, processing-step groups, incompatible layer orders and groups crossing layer boundaries. Form instances expand independently. The editable document does not preserve a shared Form definition or PDF page-tree hierarchy. PDF visibility locks and Illustrator artwork locks have different semantics.
 - **Images.** The exporter uses embedded samples and supports a single compatible RGB source profile or CMYK destination. Explicit per-image rendering intents, incompatible profiles and more than 256 MiB of expanded native image samples are rejected. CMYK image appearance and profile behavior still need desktop checks.
@@ -87,6 +87,19 @@ M124–M130 correspond in order to T94–T100. On macOS Illustrator 31.0.1, all 
 
 The public Sea Glass plate measured 102/255 peak coverage wherever that ink was used. The Illustrator-saved inputs were inspected via their public streams, public renders and decoded native records. Mondrian’s optional-content selector could not isolate those external inputs for plate rendering.
 
+### Stroked text transforms and caps
+
+Run `node packages/mondrian/examples/illustrator-text-transforms.ts output` after building, with an existing output directory. These independent proofs use the optional Illustrator module. On Illustrator 31.0.1 for macOS all four opened and allowed Type selection without a warning. The tester reported no unexpected visual differences and closed without saving. A temporary replacement of the second M134 label was discarded.
+
+| Proof | Desktop observations                                                                                                                                                      |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M134  | Both rotated Coast labels showed 24 pt type and a 1 pt stroke.                                                                                                            |
+| M135  | Three labels showed 32 pt type. Stroke widths were 1, 1 and 2 pt. A 2× text matrix enlarged the 16 pt glyphs alone. A 2× graphics transform enlarged both glyphs and pen. |
+| M136  | Horizontal character scales were 75%, 100% and 125%, all with 1 pt strokes.                                                                                               |
+| M137  | The Stroke panel showed round, projecting square and butt caps on Sea, Sun and Sand respectively.                                                                         |
+
+The bridge folds uniform scale into the type size and keeps rotation or reflection on the frame. The pen width comes from the graphics transform alone. Direct artwork with a stroked run must use a unit-length orthogonal frame transform. Use `size` for uniform glyph scaling and `horizontalScale` for horizontal scaling. The horizontal factor (percentage divided by 100) and stroke width must fit five decimal places. The native character cap uses field 61. The automated checks compare decoded records and public renders across live and parsed input, augmentation and reconstruction. Reflections, arbitrary angles, transformed area text, save/reopen, print appearance, Windows and other releases were not established by these four desktop checks.
+
 ### Nonlinear tint control
 
 M122 and M123 are ordinary PDFs with no native Illustrator data. Their 749 bytes differ at exactly one byte, the exponent in the Separation's type 2 tint function. Both validated. At 72 dpi the Sea Glass plate measured 102, 204 and 255 out of 255 at the three patch centers in **both** files. The following composite samples are specific to the pinned PDFium renderer.
@@ -105,7 +118,37 @@ A quadratic alternate uses 16% of the full process-color change at 40% named ink
 
 The tester acknowledged the M114 warning, left the text and artwork unchanged and saved a separate preserving PDF. Entering text after reopen prompted again. The tester canceled and reported the same two visible lines. The resave has one private block, one 185 × 65 pt area frame, an 18 pt first baseline, 18 pt Arial with 24 pt leading, six runs, two Sea Glass styles, overprint on Over and a saved layout cache. Its public page paints 40%, 80% and 40% tints at the expected words. This provides file-level evidence for the styles. No post-reopen typing or reflow was verified. A preserving resave and the presence of a layout cache were insufficient to clear the warning on this setup.
 
-M131–M133 were specimen-assisted diagnostics based on M114. M131 added the resave’s composition record, M132 added the T93 font-version entry to that record, and M133 added a story reference. All three validated and matched M114’s public render at 144 dpi. On Illustrator 31.0.1 for macOS each opened without an opening warning, then showed the same different-version warning on first text entry. The tester canceled each prompt. The lines visibly ended in Deep and Glass both before and after cancellation. There were no edits or saves. None of these diagnostic records ships in the exporter. The cause of the area-text warning remains open.
+M131–M133 were specimen-assisted diagnostics based on M114. M131 added the resave’s composition record, M132 added the T93 font-version entry to that record, and M133 added a story reference. All three validated and matched M114’s public render at 144 dpi. On Illustrator 31.0.1 for macOS each opened without an opening warning, then showed the same different-version warning on first text entry. The tester canceled each prompt. The lines visibly ended in Deep and Glass both before and after cancellation. There were no edits or saves. None of these diagnostic records ships in the exporter.
+
+### Fresh area text and the first-edit warning
+
+T101 was authored from scratch in Illustrator 31.0.1 on macOS. It is a preserving PDF 1.5. The tester reported no warning on reopen or first text entry. A temporary X in the first Glass left both lines ending in Deep and Glass. The edit was discarded. M115 is the earlier generated black control that warned on first entry.
+
+| File                 | SHA-256                                                            |
+| -------------------- | ------------------------------------------------------------------ |
+| T101-area-native.pdf | `dfd8a572f4af0c2e35d23e34f224f43a459bd77e7c835976fa119db72bc435b7` |
+| M115-black-frame.pdf | `a806aa3a69193b277b169014fc802f56347e97d3cdd4b5190ccd4cd5b52897c9` |
+
+Both have a 340 × 120 pt CMYK board, a Type layer, a rectangular confining path from (24, 18) to (209, 83) in top-down artboard coordinates, and one native ArialMT paragraph “Black Glass Deep Over Plain Glass” followed by a return. Both have 18 pt type, explicit 24 pt leading, a fixed 18 pt first baseline, left alignment, 100K fill, no visible stroke and no active overprint. T101 inherits black from the character style, explicitly sets horizontal scale to 1 and uses a translated engine path. Its stored bounds are about 184.99854 × 64.99902 pt, with the top left at (8044.64893, 8149.29590) plus (0.35113, −0.29569) relative to the canvas origin (8021, 8131). That places the top left at (24.00006, 18.00021) on the board. M115 uses an exact 185 × 65 pt engine rectangle and an identity transform. The T101 cache places baselines at 18 and 42 pt in the frame, consistent with zero inset. M115 lets Illustrator compose the lines.
+
+Both public pages start at PDF (24, 84). T101 uses a subset of ArialMT with an 18× text matrix and a rounded −1.333 line displacement (23.994 pt). M115 uses Helvetica at 18 pt and 24 pt leading. Neither identical font metrics nor pixel equality between the two source PDFs is assumed. Both native text documents report 7.11.0. T101 also carries additional font, style, composition and layout data.
+
+The M138–M149 controls all validated and rendered identically to M115 in PDFium at 144 dpi. They change private data only. For each desktop check below on macOS Illustrator 31.0.1, the document opened normally. The tester canceled any first-entry warning and observed unchanged line endings before and after entry or cancellation. No control was edited or saved.
+
+| Diagnostic | Private change relative to M115                                      | First text entry   |
+| ---------- | -------------------------------------------------------------------- | ------------------ |
+| M138       | T101 primary text document                                           | No warning         |
+| M139       | M138 without the saved line and glyph layout                         | No warning         |
+| M140       | M139 without the story’s composition reference                       | No warning         |
+| M141       | Composition record, reference and paired font-version entries        | Warning            |
+| M142       | T101 text document preferences and composition record                | Warning            |
+| M143       | T101 text resources, retaining the M115 frame, story and preferences | No warning         |
+| M144, M145 | Conditional frame and default-style controls                         | Skipped after M143 |
+| M146       | Add only field 34 set to zero in the normal paragraph style          | Warning            |
+| M147       | T101 normal paragraph style alone                                    | No warning         |
+| M148, M149 | Conditional character-style and font controls                        | Skipped after M147 |
+
+M147 narrowed the difference to the normal paragraph style. These controls separate the warning from the public page, the saved line cache and the explicit composition link in the tested files. They do not establish a specification for the private format.
 
 ## Opening view and coordinates
 

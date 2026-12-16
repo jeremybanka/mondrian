@@ -23,6 +23,10 @@ import {
 	strokeRuns,
 	tintSteps,
 } from "../../../examples/illustrator-text-strokes.ts"
+import {
+	strokeTransform,
+	strokeTransforms,
+} from "../../../examples/illustrator-text-transforms.ts"
 import { visualArtifactOptions } from "./setup.ts"
 
 it("preserves the reviewed Coastal Garden page through public PDF operators alone", async () => {
@@ -183,6 +187,9 @@ it("reviews editable text strokes and the public tint controls", async () => {
 		["two-point", strokeLabel(2, false)],
 		["stroke-runs", strokeRuns()],
 		...characterInks(),
+		...strokeTransforms.map(
+			([, kind]) => ["stroke-" + kind, strokeTransform(kind)] as const,
+		),
 	] as const) {
 		const augmented = serializePdf(await withIllustratorEditing(pdf))
 		await expect(augmented).toMatchPdfArtifact(

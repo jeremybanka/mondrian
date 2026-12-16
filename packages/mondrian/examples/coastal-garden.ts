@@ -6,6 +6,7 @@ import {
 	type ArtworkDocument,
 	type ArtworkItem,
 	compileArtworkPdf,
+	compileIllustratorPdf,
 	serializeIllustratorScript,
 } from "../src/illustrator.ts"
 
@@ -189,6 +190,35 @@ export const coastalGarden: ArtworkDocument = {
 	],
 }
 
+// The editable PDF uses Arial with a Helvetica reference page. Give the paper
+// and its layer distinct names, and set the reference breaks for this face.
+export const editableCoastalGarden: ArtworkDocument = {
+	...coastalGarden,
+	layers: coastalGarden.layers.map((layer) => ({
+		...layer,
+		items: layer.items.map((item): ArtworkItem => {
+			if (item.kind === "pointText") return { ...item, font: "ArialMT" }
+			if (item.kind === "areaText")
+				return {
+					...item,
+					font: "ArialMT",
+					firstBaseline: 12.17,
+					lines: [
+						"Start with plants that bend in the wind. Group them",
+						"where walls and hedges soften the gusts, then leave",
+						"room for sea thrift to spread.",
+					],
+				}
+			if (item.name === "Paper") return { ...item, name: "Background" }
+			return item
+		}),
+	})),
+}
+
+export function editableCoastalGardenPdf() {
+	return serializePdf(compileIllustratorPdf(editableCoastalGarden))
+}
+
 export function coastalGardenPdf() {
 	return serializePdf(
 		compileArtworkPdf(coastalGarden, { fonts: { DejaVuSans: "Helvetica" } }),
@@ -204,5 +234,9 @@ export function coastalGardenScript() {
 if (import.meta.main) {
 	const directory = process.argv[2] ?? "."
 	await writeFile(join(directory, "Coastal Garden.jsx"), coastalGardenScript())
+	await writeFile(
+		join(directory, "Coastal Garden - Editable.pdf"),
+		editableCoastalGardenPdf(),
+	)
 	await writeFile(join(directory, "Coastal Garden.pdf"), coastalGardenPdf())
 }

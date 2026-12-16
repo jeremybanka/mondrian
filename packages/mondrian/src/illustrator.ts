@@ -11,3 +11,7 @@ export {
 	type IllustratorScriptOptions,
 } from "./illustrator/script.ts"
 export { compileArtworkPdf, type ArtworkPdfOptions } from "./illustrator/pdf.ts"
+export {
+	compileIllustratorPdf,
+	type IllustratorPdfOptions,
+} from "./illustrator/native.ts"

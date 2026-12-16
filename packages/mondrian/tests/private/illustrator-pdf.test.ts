@@ -1,0 +1,177 @@
+import { zstdDecompressSync } from "node:zlib"
+import { expect, it } from "vite-plus/test"
+import {
+	editableCoastalGarden,
+	editableCoastalGardenPdf,
+} from "../../examples/coastal-garden.ts"
+import {
+	name,
+	parsePdf,
+	rgb,
+	serializePdf,
+	stream,
+	validatePdf,
+	type PdfDictionary,
+	type PdfReference,
+	type PdfStream,
+} from "../../src/index.ts"
+import {
+	compileIllustratorPdf,
+	type ArtworkDocument,
+} from "../../src/illustrator.ts"
+import { decodeStructureStream } from "../../src/parser/filters.ts"
+
+function extract(file: Uint8Array) {
+	const doc = parsePdf(file)
+	expect(validatePdf(doc)).toEqual([])
+	const get = (ref: unknown) =>
+		doc.objects.find(
+			(o) => o.objectNumber === (ref as PdfReference).objectNumber,
+		)!.value
+	const page = doc.objects
+		.map((o) => o.value as PdfDictionary)
+		.find(
+			(v) => (v?.entries?.Type as { value?: string })?.value === "Page",
+		)!.entries
+	const piece = (
+		get((page.PieceInfo as PdfDictionary).entries.Illustrator) as PdfDictionary
+	).entries
+	expect(piece.LastModified).toEqual(page.LastModified)
+	const info = (get(piece.Private) as PdfDictionary).entries
+	expect(info).toMatchObject({
+		CreatorVersion: 31,
+		RoundtripVersion: 31,
+		ContainerVersion: 11,
+		RoundtripStreamType: 2,
+	})
+	const blocks = Array.from(
+		{ length: Number(info.NumBlock) },
+		(_, i) => (get(info["AIPDFPrivateData" + (i + 1)]) as PdfStream).data,
+	)
+	for (const block of blocks.slice(0, -1)) expect(block).toHaveLength(65536)
+	const bytes = Buffer.concat(blocks)
+	const tag = "%AI24_ZStandard_Data"
+	expect(bytes.subarray(0, tag.length).toString()).toBe(tag)
+	const native = zstdDecompressSync(bytes.subarray(tag.length)).toString(
+		"latin1",
+	)
+	const header = Buffer.from((get(info.AIMetaData) as PdfStream).data).toString(
+		"latin1",
+	)
+	expect(header).toContain("%%EndComments\r")
+	return { native, blocks }
+}
+function engine(native: string) {
+	const raw = native
+		.split("/AI11TextDocument : /ASCII85Decode ,\r")[1]!
+		.split("~>")[0]!
+	const data = Buffer.from(
+		raw
+			.split("\r")
+			.map((l) => l.slice(1))
+			.join("") + "~>",
+	)
+	return Buffer.from(
+		decodeStructureStream(
+			stream({ Filter: name("ASCII85Decode") }, data),
+			(v) => (typeof v === "object" && v?.kind === "reference" ? undefined : v),
+			0,
+		),
+	).toString("latin1")
+}
+it("keeps the artboard, ordered native layer names and distinct live stories in the saved file", () => {
+	const { native } = extract(editableCoastalGardenPdf())
+	expect(native).toContain("612 -672 /RealPointRelToROrigin")
+	expect(native.indexOf("(ArtboardArray)")).toBeLessThan(
+		native.indexOf("/Recorded ,"),
+	)
+	expect(native).toContain("%_; /Recorded ,\r%_/Dictionary : /NotRecorded ,")
+	expect([...native.matchAll(/^\((.+)\) Ln$/gmu)].map((m) => m[1])).toEqual([
+		"Paper",
+		"Illustration",
+		"Typography",
+	])
+	expect(native).toContain("/XMLUID : (Planting_advice)")
+	expect(native).toContain("1 J 0 j 1.2 w")
+	expect(native.match(/; \/ConfiningPath ,/gu)).toHaveLength(1)
+	expect(
+		[...native.matchAll(/(\d+) \/StoryIndex ,/gu)].map((m) => m[1]),
+	).toEqual(["0", "1", "2", "3", "4"])
+	const text = engine(native)
+	expect(text).not.toContain("/99 /G ")
+	const stories = editableCoastalGarden.layers.flatMap((layer) =>
+		layer.items.flatMap((item) => {
+			if (item.kind === "areaText") return [item.lines.join(" ")]
+			if (item.kind === "pointText") return [item.text]
+			return []
+		}),
+	)
+	expect(stories).toHaveLength(5)
+	for (const story of stories) {
+		expect(text).toContain(
+			Buffer.from(story + "\r", "utf16le")
+				.swap16()
+				.toString("latin1"),
+		)
+	}
+	expect(text).toContain("/1 17.0 /4 false /5 25.0")
+	expect(text).toContain("/1 57.0 /4 false /5 68.4 ")
+	expect(text).toContain("/1 12.0 /4 false /5 14.4 ")
+})
+it("partitions large payloads by compressed bytes and preserves the final native command", () => {
+	let state = 117
+	const next = () =>
+		((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) % 1000000) / 10000
+	const art: ArtworkDocument = {
+		artboards: [{ name: "A", width: 100, height: 100 }],
+		layers: [
+			{
+				name: "Paths",
+				items: [
+					{
+						kind: "path",
+						closed: false,
+						points: Array.from({ length: 12000 }, () => ({
+							at: [next(), next()] as const,
+						})),
+						stroke: { color: rgb(0, 0, 0), width: 1 },
+					},
+				],
+			},
+		],
+	}
+	const { native, blocks } = extract(serializePdf(compileIllustratorPdf(art)))
+	expect(blocks.length).toBeGreaterThan(1)
+	expect(native.endsWith("%%EOF\r")).toBe(true)
+	expect(native).not.toContain("AI11TextDocument")
+	expect(native).toContain("12000 As")
+})
+
+it("writes point origins, short leading values and escaped live text without a layout cache", () => {
+	const art: ArtworkDocument = {
+		artboards: [{ name: "A (Label)", width: 256, height: 256 }],
+		layers: [
+			{
+				name: "Type",
+				items: [
+					{
+						kind: "pointText",
+						at: [32, 208],
+						font: "ArialMT",
+						size: 12,
+						fill: rgb(1 / 3, 0, 0),
+						text: "A (B)\\C",
+					},
+				],
+			},
+		],
+	}
+	const { native } = extract(serializePdf(compileIllustratorPdf(art)))
+	const text = engine(native)
+	expect(native).not.toContain("/ConfiningPath")
+	expect(text).toContain("/0 [ 8095.0 8111.0 ]")
+	expect(text).toContain("/4 false /5 14.4 ")
+	expect(text).toContain("/1 [ 1.0 0.33333 0.0 0.0 ]")
+	expect(text).not.toMatch(/\d+\.\d{6,}/u)
+	expect(text).toContain("\x00\\(\x00B\x00\\)\x00\\\\\x00C")
+})

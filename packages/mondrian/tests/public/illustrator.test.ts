@@ -10,6 +10,7 @@ import {
 	type ArtworkDocument,
 	type ArtworkItem,
 	compileArtworkPdf,
+	compileIllustratorPdf,
 	serializeIllustratorScript,
 } from "mondrian.pdf/illustrator"
 import { readPdf } from "mondrian.pdf/testing"
@@ -179,4 +180,96 @@ it("rejects invalid graphics operands on the semantic builder", () => {
 	expect(() => pdf.graphics((g) => g.lineCap("invalid" as "butt"))).toThrow(
 		/line cap/u,
 	)
+})
+
+it("offers independent editable PDF output without changing ordinary layered proofs", async () => {
+	const document: ArtworkDocument = {
+		artboards: [{ name: "Garden", width: 200, height: 120 }],
+		layers: [
+			{
+				name: "Text",
+				items: [{ ...copy, name: "Garden note", font: "ArialMT" }],
+			},
+		],
+	}
+	const bytes = serializePdf(
+		compileIllustratorPdf(document, {
+			modified: new Date("2026-12-15T12:00:00Z"),
+		}),
+	)
+	const rewrapped = compileIllustratorPdf({
+		...document,
+		layers: [
+			{
+				name: "Text",
+				items: [
+					{
+						...copy,
+						name: "Garden note",
+						font: "ArialMT",
+						lines: ["Café terrace and", "seaward border"],
+					},
+				],
+			},
+		],
+	})
+	expect(rewrapped.id).not.toEqual(compileIllustratorPdf(document).id)
+	const source = Buffer.from(bytes).toString("latin1")
+	expect(source).toContain("/OCProperties")
+	expect(source).toContain("/PieceInfo << /Illustrator")
+	expect(source).toContain("/LastModified (D:20261215120000Z)")
+	expect((await readPdf(bytes)).pages[0]!.text.trim().split(/\r?\n/u)).toEqual(
+		copy.lines,
+	)
+	expect(serializePdf(compileIllustratorPdf(document))).toEqual(
+		serializePdf(
+			compileIllustratorPdf({ ...document, layers: [...document.layers] }),
+		),
+	)
+	expect(
+		Buffer.from(
+			serializePdf(
+				compileArtworkPdf(document, { fonts: { ArialMT: "Helvetica" } }),
+			),
+		).toString("latin1"),
+	).not.toContain("/PieceInfo")
+})
+it("rejects unsupported editable artwork instead of silently flattening it", () => {
+	const board = { name: "A", width: 200, height: 120 }
+	const frame = { ...copy, font: "ArialMT" }
+	const single = (...items: ArtworkItem[]): ArtworkDocument => ({
+		artboards: [board],
+		layers: [{ name: "Type", items }],
+	})
+	expect(() =>
+		compileIllustratorPdf({
+			...single(),
+			artboards: [{ ...board, name: "Café" }],
+		}),
+	).toThrow(/printable ASCII/u)
+	expect(() =>
+		compileIllustratorPdf({ ...single(), artboards: [board, board] }),
+	).toThrow(/one artboard/u)
+	expect(() =>
+		compileIllustratorPdf({
+			...single(),
+			layers: [{ name: "Type", locked: true, items: [] }],
+		}),
+	).toThrow(/unlocked/u)
+	expect(() =>
+		compileIllustratorPdf(single({ kind: "group", items: [frame] })),
+	).toThrow(/groups/u)
+	expect(() =>
+		compileIllustratorPdf(single({ ...frame, flow: "fixed" })),
+	).toThrow(/reflow/u)
+	expect(() => compileIllustratorPdf(single(copy))).toThrow(/ArialMT/u)
+	expect(() =>
+		compileIllustratorPdf(single({ ...frame, name: "A_B" })),
+	).toThrow(/name/u)
+	expect(() =>
+		compileIllustratorPdf(single({ ...frame, name: "Type" })),
+	).toThrow(/Duplicate/u)
+	expect(() =>
+		compileIllustratorPdf(single({ ...frame, lines: [""] })),
+	).toThrow(/nonempty/u)
 })

@@ -1,0 +1,27 @@
+# Editable Illustrator PDF checks
+
+`compileIllustratorPdf` writes a layered PDF page and generates Illustrator editing data from the same artwork. The desktop checks below used Illustrator 31.0.1 on macOS. The tester opened each PDF directly, used Fit Artboard, and closed without saving. A PDF viewer exercises only the standard page.
+
+## Desktop results
+
+| Proof       | What the tester observed                                                                                                                                                                                                                                                                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| M31 and M33 | Named layers, an editable sun, a separately movable stroked trunk and a curved stem. The 508 × 248 pt illustration fit its artboard.                                                                                                                                                                                                                               |
+| M43 and M48 | The package generated a live Arial Regular paragraph with 12 pt type and 16 pt leading. It reflowed when widened in M43. Inserted words retained the green fill in M48.                                                                                                                                                                                            |
+| M49 and M55 | Five separate area frames opened on Typography. The original title frame overlapped the subtitle. A 58.14 pt frame in M55 showed the complete title with a visible gap between frames.                                                                                                                                                                             |
+| M56 and M57 | A 12 pt point label opened with 14.4 pt leading and accepted an edit. All four Coastal Garden point labels, including the accented caption, accepted edits. The paragraph reflowed after insertion.                                                                                                                                                                |
+| M67         | The package example opened without warning and matched its preview. Typography contained Planting advice, Caption, Subtitle, Title and Series. Illustration retained its named elements. M67 has the same decoded native data as M57. The edit checks were performed on M57.                                                                                       |
+| M68         | The green label read `Café (west) \ 02` with one backslash at 17.25 pt. Dragging the paragraph edge to 208.6776 pt changed two lines to one, retaining 11.5 pt type and 14.375 pt leading. The wider line overlapped the sun.                                                                                                                                      |
+| M69 and M70 | Both opened without warning after repositioning and reducing the sun. M69 opened with two lines. M70 opened with “Wind bends the grasses along the coast.” on one line at 208.6776 pt width, 11.5 pt Arial Regular and 14.375 pt leading. The sun cleared the frame. In both files the selected frame extended over the canopy, while the glyphs cleared the tree. |
+
+M31, M33 and the package proofs above were generated independently. Earlier diagnostic files M50–M52 reused parts of an Illustrator specimen to isolate whether saved line layout was necessary. M50 and M51 opened with and without that layout. M52 showed that copying the layout alone did not fix the blank document. The package generates its own text resources and stories and lets Illustrator compose them on open.
+
+## Reproduce the main check
+
+Run `node packages/mondrian/examples/coastal-garden.ts` from the repository root. Open `Coastal Garden - Editable.pdf` directly in Illustrator. Check the three named layers, move an anchor, edit the title and caption, then insert a word in Planting advice. Drag the right edge of the text frame to check reflow. Changing the object width in Transform can also scale the type.
+
+Two details matter for native import. Spaces in private XML identifiers triggered recovery, so the writer encodes spaces as underscores while retaining readable names. In M46 the computed leading was serialized as `14.399999999999999` and Illustrator opened a blank document without warning. Changing that value to `14.4` in M56 restored the artwork. The writer rounds text engine reals to five decimal places.
+
+## Limits of the evidence
+
+The checks cover direct opening and the edits listed above. Saving and reopening, other Illustrator versions, other fonts, and desktop import of large multi-block payloads remain unverified. Automated tests independently check the PDF page, the compressed blocks, the decoded stories and the frame geometry. They cannot verify Illustrator’s compositor. Fonts and frame sizes can change wrapping or cause overset text. The exporter leaves artwork positions and clearance to the author.

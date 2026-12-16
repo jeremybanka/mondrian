@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: MPL-2.0
+import type {
+	ArtworkDocument,
+	ArtworkItem,
+	ArtworkAnchor,
+	ArtworkPoint,
+} from "./artwork.ts"
+import { formatPdfNumber as num } from "../syntax.ts"
+import { lines, uuid } from "./native-format.ts"
+import { textFrame, textDocument, type TextFrame } from "./native-text.ts"
+function literal(label: string) {
+	if (!/^[ -~]+$/u.test(label))
+		throw new TypeError("Illustrator artboard names require printable ASCII")
+	return "(" + label.replace(/[()\\]/gu, "\\$&") + ")"
+}
+function pathGeometry(
+	points: readonly ArtworkAnchor[],
+	closed: boolean,
+	h: number,
+) {
+	const xy = ([x, y]: ArtworkPoint) => num(x) + " " + num(y - h)
+	const ops = [xy(points[0]!.at) + " m"]
+	for (let i = 1; i < points.length + (closed ? 1 : 0); i++) {
+		const prev = points[i - 1]!,
+			next = points[i % points.length]!
+		ops.push(
+			prev.outgoing || next.incoming
+				? [
+						xy(prev.outgoing ?? prev.at),
+						xy(next.incoming ?? next.at),
+						xy(next.at),
+						"C",
+					].join(" ")
+				: xy(next.at) + " L",
+		)
+	}
+	return ops
+}
+const appearance = ["0 1 0 0 0 Xy", "0 J 0 j 1 w 10 M []0 d", "0 XR"]
+// Illustrator interprets underscores in XMLUIDs as spaces. Literal spaces
+// in this field cause the entire file to open through recovery.
+function identifier(label: string, seen: Set<string>) {
+	if (!/^[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*$/u.test(label))
+		throw new TypeError("Unsupported Illustrator layer or item name: " + label)
+	if (seen.has(label))
+		throw new TypeError("Duplicate Illustrator layer or item name: " + label)
+	seen.add(label)
+	return "%_/XMLUID : (" + label.replaceAll(" ", "_") + ") ; (AI10_ArtUID) ,"
+}
+function identity(uid: string) {
+	return ["%_/ArtDictionary :", uid, "%_;", "%_"]
+}
+function paint(rgb: readonly [number, number, number], stroke = false) {
+	const [r, g, b] = rgb
+	// Simple alternate CMYK values for legacy readers. Last three components are RGB.
+	const v = Math.max(r, g, b)
+	const alt = rgb.map((x) => (v === 0 ? 0 : 1 - x / v))
+	return [...alt, 1 - v, ...rgb].map(num).join(" ") + (stroke ? " XA" : " Xa")
+}
+function shape(
+	item: Extract<ArtworkItem, { kind: "rectangle" | "path" }>,
+	h: number,
+	uid: string,
+) {
+	let pts: readonly ArtworkAnchor[], closed: boolean
+	if (item.kind === "rectangle") {
+		const [x, y] = item.at,
+			u = x + item.width,
+			v = y + item.height
+		pts = [{ at: [u, y] }, { at: [x, y] }, { at: [x, v] }, { at: [u, v] }]
+		closed = true
+	} else {
+		pts = item.points
+		closed = item.closed
+	}
+	const fill = item.fill,
+		stroke = item.stroke
+	const cap = { butt: 0, round: 1, square: 2 }[stroke?.cap ?? "butt"]
+	const op = fill ? (stroke ? "b" : "f") : "s"
+	return lines(
+		"0 Ae",
+		"1 Ap",
+		pts.length + " As",
+		...(fill ? ["0 O", paint(fill.components)] : []),
+		...(stroke ? ["0 R", paint(stroke.color.components, true)] : []),
+		appearance[0]!,
+		cap + " J 0 j " + num(stroke?.width ?? 1) + " w 10 M []0 d",
+		"0 XR",
+		...pathGeometry(pts, closed, h),
+		closed ? op : op.toUpperCase(),
+		...identity(uid),
+	)
+}
+function layers(art: ArtworkDocument, frames: TextFrame[]) {
+	const seen = new Set<string>()
+	const h = art.artboards[0]!.height
+	const colors = ["79 128 255", "255 79 79", "79 180 80", "190 100 220"]
+	return art.layers
+		.map((layer, i) => {
+			if (layer.visible === false || layer.locked)
+				throw new TypeError(
+					"Editable Illustrator PDFs require visible, unlocked layers",
+				)
+			const uid = identifier(layer.name, seen)
+			const body = layer.items
+				.map((it, j) => {
+					if (it.kind === "group")
+						throw new TypeError(
+							"Editable Illustrator PDFs do not support groups",
+						)
+					const name = identifier(
+						it.name ?? "Item " + (i + 1) + " " + (j + 1),
+						seen,
+					)
+					if (it.kind === "areaText" || it.kind === "pointText") {
+						const index = frames.length
+						frames.push(it)
+						return textFrame(it, index, h, name)
+					}
+					return shape(it, h, name)
+				})
+				.join("")
+			return (
+				lines(
+					"%AI5_BeginLayer",
+					"1 1 1 1 0 0 1 " +
+						Number(i === art.layers.length - 1) +
+						" " +
+						colors[i % colors.length] +
+						" 0 50 0 Lb",
+					literal(layer.name) + " Ln",
+					body ? "1 AE" : "0 AE",
+					...identity(uid),
+					"0 A",
+					"0 Xw",
+				) +
+				body +
+				lines("LB", "%AI5_EndLayer--")
+			)
+		})
+		.join("")
+}
+// Illustrator stores the artboard array in the Recorded dictionary. LastArtboardID
+// belongs to a second, non-recorded dictionary.
+function boardData(art: ArtworkDocument) {
+	const { name, width: w, height: h } = art.artboards[0]!
+	return lines(
+		"%AI9_BeginDocumentData",
+		"%_/Document :",
+		"%_/Dictionary :",
+		"%_(14.0.0) /String (kAIFullDocumentVersionStr) ,",
+		"%_16383 /Int (AIDocumentCanvasSize) ,",
+		"%_1 /Bool (AI11 Preserve Text Editability) ,",
+		"%_/Array :",
+		"%_/Dictionary :",
+		"%_/FillStyle : " + appearance[0],
+		"%_" + appearance[1],
+		"%_0 XR",
+		"%_0 0 Xd",
+		"%_/Def ; ",
+		"%_ (EachArtboardColor) ,",
+		"%_1 /Bool (IsArtboardSelected) ,",
+		"%_0 /Bool (IsArtboardLocked) ,",
+		"%_0 /Bool (IsArtboardDefaultName) ,",
+		"%_1 /Real (PAR) ,",
+		"%_" + num(w) + " -" + num(h) + " /RealPointRelToROrigin",
+		"%_ (PositionPoint2) ,",
+		"%_0 0 /RealPointRelToROrigin",
+		"%_ (PositionPoint1) ,",
+		"%_(" + uuid(JSON.stringify([name, w, h])) + ") /String (ArtboardUUID) ,",
+		"%_" + num(8191 - w / 2) + " " + num(8191 - h / 2) + " /RealPoint",
+		"%_ (RulerOrigin) ,",
+		"%_0 /Int (DisplayMark) ,",
+		"%_" + literal(name) + " /UnicodeString (Name) ,",
+		"%_; ,",
+		"%_; (ArtboardArray) ,",
+		"%_0 /Int (CropAreaActive) ,",
+		"%_; /Recorded ,",
+		"%_/Dictionary : /NotRecorded ,",
+		"%_1 /Int (LastArtboardID) ,",
+		"%_; /NotRecorded ,",
+		"%_;",
+		"%AI9_EndDocumentData",
+	)
+}
+export function nativeArtwork(art: ArtworkDocument, modified: Date) {
+	if (art.artboards.length !== 1)
+		throw new TypeError("Editable Illustrator PDFs support one artboard")
+	const frames: TextFrame[] = []
+	const body = layers(art, frames)
+	const date = modified.toISOString()
+	const created =
+		date.slice(5, 7) +
+		"/" +
+		date.slice(8, 10) +
+		"/" +
+		date.slice(2, 4) +
+		" " +
+		date.slice(11, 16)
+	const { name, width: w, height: h } = art.artboards[0]!
+	const header = [
+		"%!PS-Adobe-3.0 ",
+		"%%Creator: Mondrian",
+		"%%AI8_CreatorVersion: 31.0.1",
+		"%%For: () ()",
+		"%%Title: " + literal(name),
+		"%%CreationDate: " + created,
+		"%%Canvassize: 16383",
+		"%%BoundingBox: 0 -" + h + " " + w + " 0",
+		"%%HiResBoundingBox: 0 -" + h + " " + w + " 0",
+		"%%DocumentProcessColors: Cyan Magenta Yellow Black",
+		"%AI5_FileFormat 14.0",
+		"%AI12_BuildNumber: 8",
+		"%AI3_ColorUsage: Color",
+		"%AI7_ImageSettings: 0",
+		"%%RGBProcessColor: 0 0 0 ([Registration])",
+		"%AI3_Cropmarks: 0 -" + h + " " + w + " 0",
+		"%AI3_TemplateBox: " +
+			[w / 2 + 0.5, -h / 2 - 0.5, w / 2 + 0.5, -h / 2 - 0.5].join(" "),
+		"%AI3_TileBox: " +
+			[w / 2 - 288, -h / 2 - 356, w / 2 + 288, 378 - h / 2].join(" "),
+		"%AI3_DocumentPreview: None",
+		"%AI5_ArtSize: 14400 14400",
+		"%AI5_RulerUnits: 2",
+		"%AI24_LargeCanvasScale: 1",
+		"%AI9_ColorModel: 1",
+		"%AI5_ArtFlags: 0 0 0 1 0 0 1 0 0",
+		"%AI5_TargetResolution: 800",
+		"%AI5_NumLayers: " + art.layers.length,
+		"%%PageOrigin:" + [w / 2 - 400, -h / 2 - 300].join(" "),
+		"%AI9_Flatten: 1",
+		"%AI12_CMSettings: 00.MS",
+		"%%EndComments",
+	]
+	const meta = lines(...header)
+	const fonts = [...new Set(frames.map((it) => it.font))].join(" ")
+	if (fonts)
+		header.splice(
+			header.indexOf("%AI5_FileFormat 14.0"),
+			0,
+			"%%DocumentFonts: " + fonts,
+			"%%DocumentNeededFonts: " + fonts,
+		)
+	const native =
+		lines(...header) +
+		lines("%%BeginProlog", "%%EndProlog", "%%BeginSetup") +
+		boardData(art) +
+		(frames.length ? textDocument(frames, w, h) : "") +
+		lines("%%EndSetup") +
+		body +
+		lines(
+			"%%PageTrailer",
+			"gsave annotatepage grestore showpage",
+			"%%Trailer",
+			"%%EOF",
+		)
+	return { meta, native }
+}

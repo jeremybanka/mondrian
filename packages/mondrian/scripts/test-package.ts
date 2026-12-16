@@ -115,13 +115,14 @@ try {
 import assert from "node:assert/strict"
 import { createPdfDocument, parsePdf, rectangle } from "mondrian.pdf"
 import { inspectPdf } from "mondrian.pdf/inspect"
-import { compileArtworkPdf, serializeIllustratorScript } from "mondrian.pdf/illustrator"
+import { compileArtworkPdf, compileIllustratorPdf, serializeIllustratorScript } from "mondrian.pdf/illustrator"
 const artwork = {
   artboards: [{ name: "Proof", width: 100, height: 100 }],
   layers: [{ name: "Paper", items: [] }],
 }
 assert.ok(serializeIllustratorScript(artwork).startsWith("#target illustrator"))
 assert.equal(inspectPdf(compileArtworkPdf(artwork)).pages.length, 1)
+assert.equal(inspectPdf(compileIllustratorPdf(artwork)).pages.length, 1)
 const pdf = createPdfDocument()
 pdf.setPages(pdf.page({ mediaBox: rectangle(0, 0, 100, 100) }))
 const bytes = pdf.serialize()

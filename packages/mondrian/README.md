@@ -79,7 +79,7 @@ await writeFile("hello.pdf", pdf.serialize())
 
 ## Create editable Illustrator artwork
 
-Import `mondrian.pdf/illustrator` to generate an Illustrator script and a layered PDF from the same artwork. The subpath is optional and adds no dependency. Describe the artwork before PDF encoding so that Illustrator can create native layers, named groups, Bézier paths and editable text frames.
+The optional `mondrian.pdf/illustrator` entry point can produce a script, a standard layered PDF or an experimental PDF that opens directly in Illustrator with editable artwork. All three use the same artwork description.
 
 ```ts
 import { writeFile } from "node:fs/promises"
@@ -87,6 +87,7 @@ import { rgb, serializePdf } from "mondrian.pdf"
 import {
 	type ArtworkDocument,
 	compileArtworkPdf,
+	compileIllustratorPdf,
 	serializeIllustratorScript,
 } from "mondrian.pdf/illustrator"
 
@@ -121,9 +122,21 @@ const artwork: ArtworkDocument = {
 await writeFile("garden.jsx", serializeIllustratorScript(artwork))
 const proof = compileArtworkPdf(artwork, { fonts: { ArialMT: "Helvetica" } })
 await writeFile("garden.pdf", serializePdf(proof))
+const editable = compileIllustratorPdf(artwork)
+await writeFile("garden-editable.pdf", serializePdf(editable))
 ```
 
-Run the JSX with **File → Scripts → Other Script…** in Illustrator. It creates a new, unsaved RGB document. You can edit the paragraph as a single frame and save the document as an AI file. The PDF uses standard optional content groups and contains no private Illustrator data. Opening that PDF in Illustrator may split lines or flatten layers.
+- Run `garden.jsx` with **File → Scripts → Other Script…** in Illustrator to create an unsaved RGB document. The script supports the full artwork model, including groups, point text and multiple artboards.
+- `garden.pdf` uses standard PDF optional content groups and contains no private Illustrator data. Illustrator may split lines or flatten layers on import.
+- `garden-editable.pdf` contains a standard layered page and a separately generated Illustrator document in the page’s `PieceInfo`. Generation needs Node.js with `node:zlib` Zstandard compression. It needs no Illustrator installation, template or saved specimen. Regenerate both representations from the artwork after edits. Changing the compiled PDF page alone leaves the Illustrator artwork out of sync.
+
+### Experimental editable PDF support
+
+Desktop checks in Illustrator 31.0.1 confirmed editable layers, individual RGB paths, live point labels and area text, including multiple stories, accented text, colored type, fractional sizes and leading, and reflow when dragging a frame edge. Other Illustrator versions are unverified. Check for overflow in Illustrator before distributing a file. See the [desktop verification notes](https://github.com/jeremybanka/mondrian/blob/main/packages/mondrian/docs/illustrator-pdf.md) for the precise checks and limitations.
+
+Use one artboard with a printable ASCII name, visible unlocked layers, rectangles, paths, `pointText` and reflowing `areaText`. Layer and item names must be unique across the document and begin with an ASCII letter. Use letters, digits and single spaces. Use `ArialMT` and WinAnsi text. The PDF page draws the supplied lines in Helvetica. For area text, Illustrator joins those lines with spaces and composes the story in the installed Arial face. The frame top is the baseline Y plus `firstBaseline`. Illustrator computes the actual baseline and wrapping from its font metrics. Point labels use 120% leading. Native text engine values are rounded to five decimal places. Unsupported artwork raises an error.
+
+The optional `modified` date sets both the page and Illustrator modification dates. Its default is the Unix epoch for reproducible output.
 
 ### Artwork conventions
 
@@ -133,7 +146,7 @@ Run the JSX with **File → Scripts → Other Script…** in Illustrator. It cre
 - Supply Illustrator PostScript font names. Set `fallbackFonts` on the script serializer to allow substitutions in preference order. The script reports substitutions and stops if no requested face is available. Set `fitFallback: true` on a reflow frame to let Illustrator narrow it when a substitute can reproduce the reference breaks.
 - PDF output supports WinAnsi text with the standard Helvetica, Times and Courier faces. Map other font names explicitly with `fonts`. Font metrics can differ between outputs. JSX supports Unicode independently of the PDF proof.
 
-Run `node packages/mondrian/examples/coastal-garden.ts` from the repository root to write both Coastal Garden files in the current directory. An optional argument selects an existing output directory. See the [full example](https://github.com/jeremybanka/mondrian/blob/main/packages/mondrian/examples/coastal-garden.ts) for curved illustration paths and a reflowing paragraph.
+Run `node packages/mondrian/examples/coastal-garden.ts` from the repository root to write all three Coastal Garden files in the current directory. An optional argument selects an existing output directory. See the [full example](https://github.com/jeremybanka/mondrian/blob/main/packages/mondrian/examples/coastal-garden.ts) for curved illustration paths and a reflowing paragraph.
 
 ## Visual artifact testing
 

@@ -471,7 +471,7 @@ export function createRgbImageHandle(
 	return image
 }
 
-function parseJpeg(bytes: Uint8Array): JpegMetadata {
+export function parseJpeg(bytes: Uint8Array): JpegMetadata {
 	if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
 		throw new TypeError("JPEG data must start with an SOI marker")
 	}

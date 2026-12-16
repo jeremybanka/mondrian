@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { readImage } from "./images.ts"
 import { installedFonts, installedName } from "./fonts.ts"
 import { rgb, gray, cmyk, separation, spot } from "../color.ts"
 import {
@@ -26,7 +27,9 @@ import { PdfText, type PdfArtworkOptions, type TextState } from "./pdf-text.ts"
 
 type State = PaintState & TextState
 type Value = PdfIndirectValue | undefined
-interface Context {
+export interface Context {
+	decode: (stream: PdfStream) => Uint8Array
+	outputIntent?: ArtworkDocument["outputIntent"]
 	board: ArtworkDocument["artboards"][number]
 	artboard: number
 	options: PdfArtworkOptions
@@ -182,10 +185,22 @@ function drawForm(
 	depth: number,
 ) {
 	if (
+		isKind(form, "stream") &&
+		pdfValueName(ctx.field(form, "Subtype")) === "Image"
+	) {
+		if (state.paintState?.fillOverprint)
+			throw new TypeError("Unsupported image overprint")
+		ctx.emit(
+			{ kind: "image", matrix: state.matrix, source: readImage(ctx, form) },
+			group,
+		)
+		return
+	}
+	if (
 		!isKind(form, "stream") ||
 		pdfValueName(ctx.field(form, "Subtype")) !== "Form"
 	)
-		throw new TypeError("Images and non-Form XObjects are unsupported")
+		throw new TypeError("Unsupported XObject")
 	if (depth >= 32) throw new RangeError("Form nesting limit exceeded")
 	if (
 		ctx.field(form, "Group") ||

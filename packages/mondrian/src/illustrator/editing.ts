@@ -70,10 +70,6 @@ function editingTarget(pdf: PdfDocument) {
 		visited.add(ref.objectNumber)
 		const node = requireDictionary(resolve(ref))
 		if (pdfValueName(resolve(dictionaryValue(node, "Type"))) === "Page") {
-			if (dictionaryValue(node, "Group"))
-				throw new TypeError(
-					"Unsupported page transparency group or blending space",
-				)
 			const entry = dictionaryValue(node, "PieceInfo")
 			const pieces =
 				entry === undefined ? dictionary({}) : requireDictionary(resolve(entry))

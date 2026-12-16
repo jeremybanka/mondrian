@@ -50,7 +50,7 @@ export function prepareNative(
 	const { native, meta } = nativeArtwork(artwork, modified)
 	return {
 		timestamp,
-		native: ascii(native),
+		native,
 		meta: ascii(meta),
 	}
 }

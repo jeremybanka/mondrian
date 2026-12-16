@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { editableCoastalGarden } from "./coastal-garden.ts"
+import { colorBarsJpeg } from "../tests/private/fixtures.ts"
+import { readFileSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
@@ -243,8 +245,88 @@ export function inkProof() {
 	)
 	return pdf
 }
+export function rasterProof() {
+	const pdf = createPdfDocument()
+	const image = pdf.jpeg(colorBarsJpeg())
+	pdf.setPages(
+		pdf.page({
+			mediaBox: rectangle(0, 0, 300, 156),
+			layers: [
+				{
+					name: "Images",
+					content: [
+						pdf.placeImage({ image, at: [16, 38], width: 120, height: 80 }),
+						pdf.transform(
+							[0, 1, -1, 0, 254, 18],
+							[pdf.placeImage({ image, at: [0, 0], width: 120, height: 80 })],
+						),
+					],
+				},
+			],
+		}),
+	)
+	return pdf
+}
+
+export function alphaProof() {
+	const sourceProfile = readFileSync(
+		new URL(
+			"../tests/public/fixtures/print-images/DisplayP3-v4.icc",
+			import.meta.url,
+		),
+	)
+	const pdf = createPdfDocument({
+		blendingSpace: { rgbProfile: sourceProfile },
+	})
+	const data = new Uint8Array(48 * 24 * 3)
+	const alpha = new Uint8Array(48 * 24)
+	for (let i = 0; i < alpha.length; i++) {
+		data.set(i < 48 * 12 ? [10, 120, 120] : [205, 47, 32], i * 3)
+		alpha[i] = i % 48 < 16 ? 255 : i % 48 < 32 ? 128 : 0
+	}
+	const image = pdf.rgbImage({
+		width: 48,
+		height: 24,
+		data,
+		alpha,
+		sourceProfile,
+	})
+	pdf.setPages(
+		pdf.page({
+			mediaBox: rectangle(0, 0, 240, 140),
+			layers: [
+				{
+					name: "Ground",
+					content: [
+						pdf.rectangle({
+							at: [0, 0],
+							width: 240,
+							height: 140,
+							fill: rgb(1, 0.85, 0.4),
+						}),
+					],
+				},
+				{
+					name: "Image",
+					content: [
+						pdf.placeImage({ image, at: [24, 22], width: 192, height: 96 }),
+					],
+				},
+			],
+		}),
+	)
+	return pdf
+}
 if (import.meta.main) {
 	const dir = process.argv[2] ?? "."
+	await writeFile(
+		join(dir, "M92-raster.pdf"),
+		serializePdf(await withIllustratorEditing(rasterProof())),
+	)
+	await writeFile(
+		join(dir, "M93-alpha.pdf"),
+		serializePdf(await withIllustratorEditing(alphaProof())),
+	)
 	await writeFile(
 		join(dir, "M91-inks.pdf"),
 		serializePdf(await withIllustratorEditing(inkProof())),

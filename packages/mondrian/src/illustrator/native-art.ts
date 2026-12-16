@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
+import { parseJpeg } from "../content.ts"
+import { ascii } from "../objects.ts"
+import { sameBytes } from "../icc.ts"
+import { raster } from "./images.ts"
 import type { PdfColor } from "../color.ts"
 import type {
 	ArtworkDocument,
@@ -214,7 +218,12 @@ function layout(art: ArtworkDocument) {
 	return { boards, width, height }
 }
 type Layout = ReturnType<typeof layout>
-function layers(art: ArtworkDocument, frames: TextFrame[], canvas: Layout) {
+function layers(
+	art: ArtworkDocument,
+	frames: TextFrame[],
+	canvas: Layout,
+	binary: Uint8Array[],
+) {
 	const identifier = identifiers()
 	const h = canvas.height
 	const colors = ["79 128 255", "255 79 79", "79 180 80", "190 100 220"]
@@ -236,6 +245,11 @@ function layers(art: ArtworkDocument, frames: TextFrame[], canvas: Layout) {
 			})),
 		})
 		const uid = identifier(it.name ?? "Item " + serial)
+		if (it.kind === "image")
+			return (
+				raster(it, [board.x, -board.y - board.height], binary) +
+				lines(...identity(uid))
+			)
 		if (it.kind === "group") {
 			const children = it.items
 				.map((child, i) => draw(child, serial + " " + (i + 1), board))
@@ -345,8 +359,13 @@ function boardData(canvas: Layout) {
 // Illustrator assigns one document process model. Do not silently convert
 // the process numbers of mixed RGB/CMYK artwork without a color policy.
 function colorModel(art: ArtworkDocument) {
-	let rgb = false,
-		cmyk = false
+	let rgb = !!art.blendingSpace && art.blendingSpace !== "DeviceCMYK",
+		cmyk = art.blendingSpace === "DeviceCMYK" || !!art.outputIntent
+	let profile =
+		art.blendingSpace && art.blendingSpace !== "DeviceCMYK"
+			? art.blendingSpace.rgbProfile
+			: undefined
+	let sampleBytes = 0
 	const inks = new Map<string, string>()
 	function use(c: PdfColor | undefined) {
 		if (c?.space === "DeviceRGB") rgb = true
@@ -361,6 +380,34 @@ function colorModel(art: ArtworkDocument) {
 	}
 	function visit(i: ArtworkItem) {
 		if (i.kind === "group") return i.items.forEach(visit)
+		if (i.kind === "image") {
+			const src = i.source
+			const jpeg = src instanceof Uint8Array ? parseJpeg(src) : undefined
+			sampleBytes +=
+				src instanceof Uint8Array
+					? jpeg!.width *
+						jpeg!.height *
+						(jpeg!.colorSpace === "DeviceGray" ? 1 : 3)
+					: src.data.length + (src.alpha?.length ?? 0)
+			if (sampleBytes > 256 * 1024 * 1024)
+				throw new RangeError("Native image samples exceed 256 MiB")
+			if (src instanceof Uint8Array) {
+				if (jpeg!.colorSpace === "DeviceRGB") rgb = true
+				return
+			}
+			if ("sourceProfile" in src) {
+				if (
+					src.renderingIntent ||
+					(profile && !sameBytes(profile, src.sourceProfile))
+				)
+					throw new TypeError(
+						"Unsupported image intent or conflicting RGB profiles",
+					)
+				profile = src.sourceProfile
+				rgb = true
+			} else cmyk = true
+			return
+		}
 		if (i.kind === "pointText" || i.kind === "areaText") {
 			for (const style of i.runs ?? [i]) {
 				if (!style.renderingMode || style.renderingMode === 2) use(style.fill)
@@ -380,7 +427,8 @@ export function nativeArtwork(art: ArtworkDocument, modified: Date) {
 	const model = colorModel(art)
 	const canvas = layout(art)
 	const frames: TextFrame[] = []
-	const body = layers(art, frames, canvas)
+	const binary: Uint8Array[] = []
+	const body = layers(art, frames, canvas, binary)
 	const date = modified.toISOString()
 	const created =
 		date.slice(5, 7) +
@@ -448,5 +496,21 @@ export function nativeArtwork(art: ArtworkDocument, modified: Date) {
 			"%%Trailer",
 			"%%EOF",
 		)
-	return { meta, native }
+	const parts = native.split("\0")
+	if (parts.length !== binary.length + 1)
+		throw new TypeError("Invalid binary image framing")
+	const length =
+		native.length - binary.length + binary.reduce((n, b) => n + b.length, 0)
+	const bytes = new Uint8Array(length)
+	let offset = 0
+	for (const [i, part] of parts.entries()) {
+		bytes.set(ascii(part), offset)
+		offset += part.length
+		const samples = binary[i]
+		if (samples) {
+			bytes.set(samples, offset)
+			offset += samples.length
+		}
+	}
+	return { meta, native: bytes }
 }

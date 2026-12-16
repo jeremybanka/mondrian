@@ -109,3 +109,15 @@ it("renders separate process, named tint and gray swatches", async () => {
 		serializePdf(await withIllustratorEditing(inkProof())),
 	).toMatchPdfArtifact("illustrator-inks", visualArtifactOptions)
 })
+
+it("embeds an upright and rotated JPEG and an independent alpha proof", async () => {
+	const { rasterProof, alphaProof } =
+		await import("../../../examples/illustrator-coverage.ts")
+	for (const [name, build] of [
+		["raster", rasterProof],
+		["alpha", alphaProof],
+	] as const)
+		await expect(
+			serializePdf(await withIllustratorEditing(build())),
+		).toMatchPdfArtifact("illustrator-" + name, visualArtifactOptions)
+})

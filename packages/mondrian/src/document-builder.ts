@@ -502,6 +502,8 @@ class DocumentBuilder implements PdfDocumentBuilder {
 		)
 		return {
 			pages: records,
+			outputIntent: this.#outputIntent,
+			blendingSpace: this.#blendingSpace,
 			layers,
 			baseState: this.#optionalConfiguration.baseState,
 		}

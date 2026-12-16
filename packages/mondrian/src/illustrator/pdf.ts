@@ -22,9 +22,28 @@ export function compileArtworkPdf(
 	options: ArtworkPdfOptions = {},
 ): PdfDocument {
 	validateArtwork(document)
-	const pdf = createPdfDocument()
+	const pdf = createPdfDocument({
+		...(document.outputIntent ? { outputIntent: document.outputIntent } : {}),
+		...(document.blendingSpace
+			? { blendingSpace: document.blendingSpace }
+			: {}),
+	})
 	const fonts = new Map<string, PdfFont>()
 	function lower(item: ArtworkItem): PdfContent[] {
+		if (item.kind === "image") {
+			const source = item.source
+			const image =
+				source instanceof Uint8Array
+					? pdf.jpeg(source)
+					: "sourceProfile" in source
+						? pdf.rgbImage(source)
+						: pdf.image(source)
+			return [
+				pdf.transform(item.matrix, [
+					pdf.placeImage({ image, at: [0, 0], width: 1, height: 1 }),
+				]),
+			]
+		}
 		if (item.kind === "group") return item.items.flatMap(lower)
 		if (item.kind === "pointText" || item.kind === "areaText") {
 			const content = pdf.text((t) => {

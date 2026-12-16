@@ -458,7 +458,10 @@ it("retains knockout, overprint and CMYK paint", () => {
 			content: [pdf.graphics((g) => g.drawImage(image, 0, 0, 10, 10))],
 		}),
 	)
-	expect(() => artworkFromPdf(pdf)).toThrow(/Images/u)
+	expect(artworkFromPdf(pdf).layers[0]!.items[0]).toMatchObject({
+		kind: "image",
+		matrix: [10, 0, 0, 10, 0, 0],
+	})
 })
 
 it("decodes adjacent hex and literal runs, repeated lines and explicit text matrices", () => {

@@ -404,3 +404,72 @@ it("preserves CMYK channels, gray, inverse named tint and stroke overprint", asy
 		expect(engine(native)).toContain("/0 2 /1 [ 1.0 0.0 0.0 0.0 1.0 ]")
 	}
 })
+
+it("writes exact binary sample planes with transformed image matrices from builders and parsed streams", async () => {
+	const { rasterProof, alphaProof } =
+		await import("../../examples/illustrator-coverage.ts")
+	for (const build of [rasterProof, alphaProof]) {
+		const pdf = build()
+		const { native } = extract(serializePdf(await withIllustratorEditing(pdf)))
+		const parsed = parsePdf(pdf.serialize())
+		expect(
+			extract(serializePdf(await withIllustratorEditing(parsed))).native,
+		).toBe(native)
+		expect(
+			extract(
+				serializePdf(await compileIllustratorPdfAsync(artworkFromPdf(pdf))),
+			).native,
+		).toBe(native)
+		if (build === rasterProof) {
+			expect(native).toContain("[1 0 0 1 16 -38] 120 80 0 Xh")
+			expect(native).toContain("[0 1 -1 0 174 -138] 120 80 0 Xh")
+			expect(native.match(/%%BeginData: 28804/gu)).toHaveLength(2)
+		} else {
+			expect(native).toContain("8 3 1 17 1 0 4 4 0 0")
+			const payload = Buffer.from(
+				native.split("XI\r\n")[1]!.split("%%EndData")[0]!,
+				"latin1",
+			)
+			expect(payload).toHaveLength(48 * 24 * 4)
+			expect(Array.from(payload.subarray(0, 3))).toEqual([10, 120, 120])
+			expect(payload[48 * 24 * 3]).toBe(255)
+			expect(payload[48 * 24 * 3 + 16]).toBe(128)
+			expect(payload.at(-1)).toBe(0)
+		}
+	}
+})
+
+it("retains CMYK image channels and a matching document output profile", async () => {
+	const { readFileSync } = await import("node:fs")
+	const profile = readFileSync(
+		new URL(
+			"../public/fixtures/print-images/CGATS21_CRPC6.icc",
+			import.meta.url,
+		),
+	)
+	const pdf = createPdfDocument({
+		outputIntent: { identifier: "CRPC6", profile },
+	})
+	const data = new Uint8Array([255, 0, 0, 0, 0, 128, 0, 100])
+	const image = pdf.image({
+		width: 2,
+		height: 1,
+		data,
+		destinationProfile: profile,
+	})
+	pdf.setPages(
+		pdf.page({
+			mediaBox: rectangle(0, 0, 40, 30),
+			content: [pdf.placeImage({ image, at: [0, 0], width: 40, height: 20 })],
+		}),
+	)
+	for (const source of [pdf, parsePdf(pdf.serialize())]) {
+		const { native } = extract(
+			serializePdf(await withIllustratorEditing(source)),
+		)
+		expect(native).toContain("/DeviceCMYK XN")
+		expect(native).toContain(
+			"XI\r\n" + Buffer.from(data).toString("latin1") + "%%EndData",
+		)
+	}
+})

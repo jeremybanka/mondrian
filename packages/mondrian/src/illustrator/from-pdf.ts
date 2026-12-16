@@ -17,6 +17,7 @@ import { orderLayers } from "../page-layers.ts"
 import { decodeStructureStream } from "../parser/filters.ts"
 import { DecodeBudget } from "../parser/limits.ts"
 import { isKind } from "../parser/syntax.ts"
+import { assertCmykProfile, iccColorSpace, sameBytes } from "../icc.ts"
 import { validatePdf } from "../validate.ts"
 import {
 	validateArtwork,
@@ -70,6 +71,8 @@ export function readArtwork(
 	options: PdfArtworkOptions,
 	editingTarget?: PdfDocument,
 ): ArtworkDocument {
+	let outputIntent: ArtworkDocument["outputIntent"]
+	let blendingSpace: ArtworkDocument["blendingSpace"]
 	const artboards: Board[] = []
 	const layers: Layer[] = []
 	const byGroup = new Map<object, Layer>()
@@ -139,12 +142,15 @@ export function readArtwork(
 			emit,
 			matrix,
 			editing: editingTarget !== undefined,
+			outputIntent,
 		}
 	}
 	function finish() {
 		if (!layers.length) add("Layer 1")
 		const artwork = {
 			artboards,
+			...(outputIntent ? { outputIntent } : {}),
+			...(blendingSpace ? { blendingSpace } : {}),
 			layers: orderLayers(layers).map(({ name, visible, items }) => ({
 				name,
 				visible,
@@ -157,6 +163,17 @@ export function readArtwork(
 
 	const sourceView = "compile" in source ? builderSource(source) : undefined
 	if (sourceView) {
+		if (sourceView.outputIntent)
+			outputIntent = {
+				...sourceView.outputIntent,
+				profile: Uint8Array.from(sourceView.outputIntent.profile),
+			}
+		const blend = sourceView.blendingSpace
+		if (blend)
+			blendingSpace =
+				blend === "DeviceCMYK"
+					? blend
+					: { rgbProfile: Uint8Array.from(blend.rgbProfile) }
 		const { pages, layers: plan, baseState } = sourceView
 		const on = new Set(plan.on),
 			off = new Set(plan.off)
@@ -257,6 +274,62 @@ export function readArtwork(
 		}
 	}
 	const budget = new DecodeBudget()
+	const decode = (s: PdfStream) => decodeStructureStream(s, resolve, 0, budget)
+	const intents = field(catalog, "OutputIntents")
+	if (intents !== undefined) {
+		if (!isKind(intents, "array") || intents.items.length !== 1)
+			throw new TypeError("Unsupported output intents")
+		const intent = dictionary(resolve(intents.items[0]))
+		const profile = field(intent, "DestOutputProfile")
+		if (
+			!isKind(profile, "stream") ||
+			field(profile, "N") !== 4 ||
+			pdfValueName(field(intent, "S")) !== "GTS_PDFX"
+		)
+			throw new TypeError("Expected a CMYK PDF/X output profile")
+		const bytes = decode(profile)
+		assertCmykProfile(bytes)
+		outputIntent = {
+			profile: bytes,
+			identifier: layerName(field(intent, "OutputConditionIdentifier")),
+		}
+	}
+	function pageBlend(node: PdfDictionary) {
+		const entry = field(node, "Group")
+		if (entry === undefined) return
+		const group = dictionary(entry)
+		const cs = field(group, "CS")
+		if (
+			pdfValueName(field(group, "S")) !== "Transparency" ||
+			field(group, "I") !== true ||
+			field(group, "K") !== false
+		)
+			throw new TypeError("Unsupported page transparency group")
+		if (pdfValueName(cs) === "DeviceCMYK") {
+			if (blendingSpace && blendingSpace !== "DeviceCMYK")
+				throw new TypeError("Conflicting page blending spaces")
+			blendingSpace = "DeviceCMYK"
+			return
+		}
+		if (
+			isKind(cs, "array") &&
+			pdfValueName(resolve(cs.items[0])) === "ICCBased"
+		) {
+			const profile = resolve(cs.items[1])
+			if (isKind(profile, "stream") && field(profile, "N") === 3) {
+				const bytes = decode(profile)
+				if (
+					iccColorSpace(bytes) !== "RGB " ||
+					blendingSpace === "DeviceCMYK" ||
+					(blendingSpace && !sameBytes(blendingSpace.rgbProfile, bytes))
+				)
+					throw new TypeError("Conflicting page blending spaces")
+				blendingSpace = { rgbProfile: bytes }
+				return
+			}
+		}
+		throw new TypeError("Unsupported transparency blending space")
+	}
 	let remaining = 1_000_000
 	function operations(streams: readonly Value[]) {
 		const parts = streams.map((s) => {
@@ -307,6 +380,7 @@ export function readArtwork(
 		const unit = field(node, "UserUnit") ?? 1
 		if (typeof unit !== "number" || unit <= 0)
 			throw new TypeError("Invalid page user unit")
+		pageBlend(node)
 		const ctx = beginPage([x, y, r, t], rotation, unit)
 		const contents = field(node, "Contents")
 		if (!contents) return
@@ -314,7 +388,7 @@ export function readArtwork(
 			? contents.items.map(resolve)
 			: [contents]
 		drawContent(
-			{ ...ctx, field, resolve, operations },
+			{ ...ctx, field, resolve, operations, decode },
 			operations(streams),
 			resources ? dictionary(resources) : undefined,
 			ctx.matrix,

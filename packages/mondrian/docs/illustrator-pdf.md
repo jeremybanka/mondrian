@@ -19,6 +19,8 @@ Run `node packages/mondrian/examples/illustrator-coverage.ts output` after build
 
 - M91 compares a CMYK fill, a 40% Sea Glass spot tint and 50% gray, each with a 2 pt overprinting black stroke. Check the document mode, swatch type, tint and Attributes panel. Color appearance and profile assignment require independent checks.
 
+- M92 repeats one JPEG upright and turned 90° counterclockwise. Select each image and check the white squares at the bottom and right respectively. M93 uses two rows of color with opaque, half-transparent and clear columns. Hide Ground to inspect the image. These checks do not measure color or establish ICC profile assignment.
+
 The encoding references include [VectorCraft’s editing writer](https://github.com/storytold/vectorcraft/tree/3c87c3f789284dc3651c52eb8b3dd02344dc7c86/crates/eps/src/ai_editing) and [PROOF’s native record experiments](https://github.com/vurglepuddle/PROOF/blob/vector-workspace/doc/PROOF-ai-native-records.md). Neither project is a runtime dependency.
 
 ## Verify a Mondrian PDF in Illustrator

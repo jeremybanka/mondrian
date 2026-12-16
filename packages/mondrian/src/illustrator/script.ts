@@ -272,6 +272,8 @@ export function serializeIllustratorScript(
 		throw new TypeError("Expected fallback PostScript font names")
 	validateArtwork(document)
 	function check(item: ArtworkItem) {
+		if (item.kind === "image")
+			throw new TypeError("Embedded images require PDF output")
 		if (item.kind === "group") return item.items.forEach(check)
 		const stroke = "stroke" in item ? item.stroke?.color : undefined
 		if (

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 import { itemName } from "../authoring.ts"
-import { getContentRecord, getFontRecord, type PdfContent } from "../content.ts"
+import {
+	getContentRecord,
+	getImageRecord,
+	getFontRecord,
+	type PdfContent,
+} from "../content.ts"
 import type { PdfOptionalContentGroup } from "../optional-content.ts"
 import type { ArtworkDocument, ArtworkItem } from "./artwork.ts"
 import { initialState, formClip, mappedFont } from "./pdf-operators.ts"
@@ -13,6 +18,7 @@ interface Context {
 	matrix: Matrix
 	options: PdfArtworkOptions
 	editing: boolean
+	outputIntent?: ArtworkDocument["outputIntent"]
 	emit: (item: ArtworkItem, layer?: PdfOptionalContentGroup) => void
 }
 
@@ -161,8 +167,45 @@ export function drawBuilder(
 					)
 					path = new PdfPath()
 					break
-				case "drawImage":
-					throw new TypeError("Images are unsupported in artwork")
+				case "drawImage": {
+					if (state.paintState?.fillOverprint)
+						throw new TypeError("Unsupported image overprint")
+					const image = getImageRecord(op.image)
+					const data = {
+						width: image.width,
+						height: image.height,
+						data: Uint8Array.from(image.bytes),
+						...(image.alpha ? { alpha: Uint8Array.from(image.alpha) } : {}),
+					}
+					const source =
+						image.encoding === "jpeg"
+							? data.data
+							: image.sourceProfile
+								? {
+										...data,
+										sourceProfile: Uint8Array.from(image.sourceProfile),
+										...(image.renderingIntent
+											? { renderingIntent: image.renderingIntent }
+											: {}),
+									}
+								: { ...data, destinationProfile: ctx.outputIntent!.profile }
+					ctx.emit(
+						{
+							kind: "image",
+							source,
+							matrix: concat(state.matrix, [
+								op.width,
+								0,
+								0,
+								op.height,
+								op.x,
+								op.y,
+							]),
+						},
+						layer,
+					)
+					break
+				}
 				case "font": {
 					const face = getFontRecord(op.font).baseFont
 					if (face === "Symbol" || face === "ZapfDingbats")

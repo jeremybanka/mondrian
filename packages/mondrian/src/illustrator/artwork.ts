@@ -6,7 +6,16 @@ import {
 	type PdfProcessColor,
 } from "../color.ts"
 
+import {
+	imagePixelCount,
+	type PdfRgbImageData,
+	type PdfCmykImageData,
+	type PdfBlendingSpace,
+	type PdfOutputIntent,
+} from "../print-image.ts"
+import { parseJpeg } from "../content.ts"
 import type {
+	PdfMatrix,
 	PdfPoint,
 	PdfPathAnchor,
 	PdfContour,
@@ -53,6 +62,14 @@ interface TypeStyle extends ArtworkTextStyle {
 }
 
 export type ArtworkItem = { readonly name?: string } & (
+	| {
+			readonly kind: "image"
+			/** PDF unit square to artboard coordinates. */ readonly matrix: PdfMatrix
+			/** Baseline JPEG bytes or eight-bit interleaved samples. */ readonly source:
+				| Uint8Array
+				| PdfRgbImageData
+				| PdfCmykImageData
+	  }
 	| { readonly kind: "group"; readonly items: readonly ArtworkItem[] }
 	| (Paint & {
 			readonly kind: "rectangle"
@@ -91,6 +108,8 @@ export interface ArtworkLayer {
 }
 
 export interface ArtworkDocument {
+	readonly outputIntent?: PdfOutputIntent
+	readonly blendingSpace?: PdfBlendingSpace
 	readonly artboards: readonly {
 		readonly name: string
 		readonly width: number
@@ -186,6 +205,35 @@ function validateItem(item: ArtworkItem, path: string, depth: number) {
 	if (depth && "artboard" in item)
 		throw new TypeError(path + ": nested artwork inherits its artboard")
 	switch (item.kind) {
+		case "image": {
+			const [a, b, c, d] = item.matrix
+			check(
+				item.matrix.length === 6 &&
+					item.matrix.every(Number.isFinite) &&
+					Math.abs(a * d - b * c) > 1e-10,
+				path,
+				"an invertible image placement",
+			)
+			const src = item.source
+			if (src instanceof Uint8Array) {
+				parseJpeg(src)
+				return
+			}
+			const n = imagePixelCount(src.width, src.height)
+			check(
+				src.data instanceof Uint8Array &&
+					src.data.length === n * ("sourceProfile" in src ? 3 : 4),
+				path,
+				"complete image samples",
+			)
+			if (src.alpha !== undefined)
+				check(
+					src.alpha instanceof Uint8Array && src.alpha.length === n,
+					path,
+					"one alpha byte per pixel",
+				)
+			return
+		}
 		case "group":
 			for (const [i, child] of entries(item.items, path + ".items"))
 				validateItem(child, `${path}.items[${i}]`, depth + 1)

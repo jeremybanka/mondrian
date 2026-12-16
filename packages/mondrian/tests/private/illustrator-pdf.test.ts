@@ -473,3 +473,17 @@ it("retains CMYK image channels and a matching document output profile", async (
 		)
 	}
 })
+
+it("keeps unpainted masks after the art in the native clipping group", async () => {
+	const { clippedProof } =
+		await import("../../examples/illustrator-coverage.ts")
+	const pdf = clippedProof()
+	const { native } = extract(serializePdf(await withIllustratorEditing(pdf)))
+	expect(native.match(/^q$/gmu)).toHaveLength(2)
+	expect(native.match(/h\rW\rn\rQ\r/gu)).toHaveLength(2)
+	expect(native).toContain("22 -106 m\r122 -106 L\r122 -48 L\r22 -48 L")
+	const parsed = extract(
+		serializePdf(await withIllustratorEditing(parsePdf(pdf.serialize()))),
+	).native
+	expect(parsed.match(/h\rW\rn\rQ\r/gu)).toHaveLength(6)
+})

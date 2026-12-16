@@ -70,7 +70,12 @@ export type ArtworkItem = { readonly name?: string } & (
 				| PdfRgbImageData
 				| PdfCmykImageData
 	  }
-	| { readonly kind: "group"; readonly items: readonly ArtworkItem[] }
+	| {
+			readonly kind: "group"
+			readonly items: readonly ArtworkItem[]
+			/** Transform the unit square into a clipping boundary in artboard coordinates. */
+			readonly clip?: PdfMatrix
+	  }
 	| (Paint & {
 			readonly kind: "rectangle"
 			readonly at: ArtworkPoint
@@ -235,6 +240,16 @@ function validateItem(item: ArtworkItem, path: string, depth: number) {
 			return
 		}
 		case "group":
+			if (item.clip) {
+				const [a, b, c, d] = item.clip
+				check(
+					item.clip.length === 6 &&
+						item.clip.every(Number.isFinite) &&
+						Math.abs(a * d - b * c) > 1e-10,
+					path + ".clip",
+					"an invertible clipping rectangle",
+				)
+			}
 			for (const [i, child] of entries(item.items, path + ".items"))
 				validateItem(child, `${path}.items[${i}]`, depth + 1)
 			return

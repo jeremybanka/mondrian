@@ -121,3 +121,24 @@ it("embeds an upright and rotated JPEG and an independent alpha proof", async ()
 			serializePdf(await withIllustratorEditing(build())),
 		).toMatchPdfArtifact("illustrator-" + name, visualArtifactOptions)
 })
+
+it("keeps an axis-aligned and rotated Form mask around the original bands", async () => {
+	const { clippedProof } =
+		await import("../../../examples/illustrator-coverage.ts")
+	const pdf = clippedProof()
+	const native = serializePdf(await withIllustratorEditing(pdf))
+	await expect(native).toMatchPdfArtifact(
+		"illustrator-clips",
+		visualArtifactOptions,
+	)
+	const before = await renderPdf(native, visualArtifactOptions)
+	const after = await renderPdf(
+		serializePdf(compileIllustratorPdf(artworkFromPdf(pdf))),
+		visualArtifactOptions,
+	)
+	expect(
+		Buffer.from(before.pages[0]!.pixels).equals(
+			Buffer.from(after.pages[0]!.pixels),
+		),
+	).toBe(true)
+})

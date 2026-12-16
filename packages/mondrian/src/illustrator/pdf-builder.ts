@@ -86,8 +86,7 @@ export function drawBuilder(
 						...ctx,
 						matrix,
 						emit(item, childLayer) {
-							check(item)
-							ctx.emit(item, childLayer)
+							ctx.emit(check(item), childLayer)
 						},
 					},
 					record.content,

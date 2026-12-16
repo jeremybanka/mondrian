@@ -317,8 +317,41 @@ export function alphaProof() {
 	)
 	return pdf
 }
+export function clippedProof() {
+	const pdf = createPdfDocument()
+	const tile = pdf.group({
+		name: "Bands",
+		content: [
+			rgb(0.04, 0.35, 0.38),
+			rgb(0.98, 0.65, 0.14),
+			rgb(0.74, 0.2, 0.14),
+		].map((fill, i) =>
+			pdf.rectangle({ at: [-20, -10 + i * 26], width: 140, height: 26, fill }),
+		),
+	})
+	const window = pdf.form({ bbox: rectangle(0, 0, 100, 58), content: [tile] })
+	pdf.setPages(
+		pdf.page({
+			mediaBox: rectangle(0, 0, 304, 152),
+			layers: [
+				{
+					name: "Windows",
+					content: [
+						pdf.transform({ translate: [22, 46] }, [window]),
+						pdf.transform({ translate: [182, 27], rotate: 24 }, [window]),
+					],
+				},
+			],
+		}),
+	)
+	return pdf
+}
 if (import.meta.main) {
 	const dir = process.argv[2] ?? "."
+	await writeFile(
+		join(dir, "M94-clips.pdf"),
+		serializePdf(await withIllustratorEditing(clippedProof())),
+	)
 	await writeFile(
 		join(dir, "M92-raster.pdf"),
 		serializePdf(await withIllustratorEditing(rasterProof())),

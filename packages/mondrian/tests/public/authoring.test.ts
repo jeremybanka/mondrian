@@ -417,7 +417,7 @@ it("checks editing boundaries, partial Form clips and unsupported callback text"
 	).toThrow(/membership/u)
 	expect(() =>
 		draw(pdf.form({ bbox: rectangle(0, 0, 10, 10), content: [group] })),
-	).toThrow(/clipping/u)
+	).not.toThrow()
 	const form = pdf.form({ bbox: rectangle(0, 0, 40, 40), content: [group] })
 	expect(
 		draw(pdf.group({ content: [form] })).layers.flatMap((l) => l.items),

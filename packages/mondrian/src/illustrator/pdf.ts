@@ -44,7 +44,32 @@ export function compileArtworkPdf(
 				]),
 			]
 		}
-		if (item.kind === "group") return item.items.flatMap(lower)
+		if (item.kind === "group") {
+			const children = item.items.flatMap(lower)
+			if (!item.clip || !children.length) return children
+			// A Form clips in local coordinates. Undo its matrix on the
+			// children, whose positions already include the source transform.
+			const [a, b, c, d, e, f] = item.clip
+			const det = a * d - b * c
+			const local = pdf.transform(
+				[
+					d / det,
+					-b / det,
+					-c / det,
+					a / det,
+					(c * f - d * e) / det,
+					(b * e - a * f) / det,
+				],
+				children,
+			)
+			return [
+				pdf.form({
+					bbox: rectangle(0, 0, 1, 1),
+					matrix: item.clip,
+					content: [local],
+				}),
+			]
+		}
 		if (item.kind === "pointText" || item.kind === "areaText") {
 			const content = pdf.text((t) => {
 				const apply = (style: ArtworkTextStyle) => {

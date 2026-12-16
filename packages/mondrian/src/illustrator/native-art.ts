@@ -2,6 +2,7 @@
 import { parseJpeg } from "../content.ts"
 import { ascii } from "../objects.ts"
 import { sameBytes } from "../icc.ts"
+import { point } from "./pdf-path.ts"
 import { raster } from "./images.ts"
 import type { PdfColor } from "../color.ts"
 import type {
@@ -254,6 +255,34 @@ function layers(
 			const children = it.items
 				.map((child, i) => draw(child, serial + " " + (i + 1), board))
 				.join("")
+			if (it.clip) {
+				// Illustrator consumes the mask last in a q/Q group. W marks
+				// the closed, unpainted path, independently of the child paint.
+				const matrix = it.clip
+				const points = [
+					[0, 0],
+					[1, 0],
+					[1, 1],
+					[0, 1],
+				].map(([x, y]) => ({ at: shift(point(matrix, x!, y!)) }))
+				return (
+					lines("q") +
+					children +
+					lines(
+						"0 Ae",
+						"1 Ap",
+						"4 As",
+						...appearance,
+						...pathGeometry(points, true, h),
+						"h",
+						"W",
+						"n",
+						"Q",
+						...identity(uid),
+						"9 () XW",
+					)
+				)
+			}
 			return lines("u") + children + lines("U", ...identity(uid), "9 () XW")
 		}
 		if (it.kind === "areaText" || it.kind === "pointText") {

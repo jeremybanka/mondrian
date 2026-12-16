@@ -167,6 +167,15 @@ const script = String.raw`#target illustrator
         if (spec.kind === "group") {
             item = parent.groupItems.add();
             for (var i = 0; i < spec.items.length; i++) draw(item, spec.items[i]);
+            if (spec.clip) {
+                var m = spec.clip;
+                var mask = item.pathItems.add();
+                mask.setEntirePath([point([m[4],m[5]]),point([m[4]+m[0],m[5]+m[1]]),
+                    point([m[4]+m[0]+m[2],m[5]+m[1]+m[3]]),point([m[4]+m[2],m[5]+m[3]])]);
+                mask.closed = true;
+                mask.filled = mask.stroked = false;
+                mask.clipping = item.clipped = true;
+            }
         } else if (spec.kind === "pointText" || spec.kind === "areaText") {
             item = text(parent, spec);
         } else if (spec.kind === "path" && spec.subpaths && spec.subpaths.length) {
@@ -240,6 +249,7 @@ const artworkFields = [
 	"outgoing",
 	"closed",
 	"subpaths",
+	"clip",
 	"fillRule",
 	"fill",
 	"stroke",

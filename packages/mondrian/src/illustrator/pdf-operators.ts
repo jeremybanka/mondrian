@@ -25,7 +25,7 @@ import {
 } from "./pdf-path.ts"
 import { PdfText, type PdfArtworkOptions, type TextState } from "./pdf-text.ts"
 
-type State = PaintState & TextState
+type State = PaintState & TextState & { clips?: readonly Matrix[] }
 type Value = PdfIndirectValue | undefined
 export interface Context {
 	decode: (stream: PdfStream) => Uint8Array
@@ -223,15 +223,14 @@ function drawForm(
 	const n = (i: number) => numeric(ctx.resolve(box.items[i]))
 	const check = formClip(ctx.board, matrix, [n(0), n(1), n(2), n(3)])
 	function emit(item: ArtworkItem, layer?: PdfDictionary) {
-		check(item)
-		ctx.emit(item, layer)
+		ctx.emit(check(item), layer)
 	}
 	drawContent(
 		{ ...ctx, emit },
 		ctx.operations([form]),
 		local,
 		matrix,
-		state,
+		{ ...state, clips: [] },
 		group,
 		depth + 1,
 	)
@@ -244,14 +243,15 @@ export function formClip(
 ) {
 	const boundary = new PdfPath()
 	boundary.rect(matrix, x, y, right - x, top - y)
-	if (!boundary.rectangle)
-		throw new TypeError("Unsupported transformed Form clip")
-	const [l, b, r, t] = boundary.rectangle
-	return function check(item: ArtworkItem): void {
-		if (l <= 0 && b <= 0 && r >= board.width && t >= board.height) return
-		if (item.kind === "group") return item.items.forEach(check)
-		if (item.kind !== "path" && item.kind !== "rectangle")
-			throw new TypeError("Cannot verify text against Form clipping")
+	if (right <= x || top <= y)
+		throw new TypeError("Invalid Form clipping rectangle")
+	const clip = concat(matrix, [right - x, 0, 0, top - y, x, y])
+	function insideForm(item: ArtworkItem): boolean {
+		if (!boundary.rectangle) return false
+		const [l, b, r, t] = boundary.rectangle
+		if (l <= 0 && b <= 0 && r >= board.width && t >= board.height) return true
+		if (item.kind === "group") return item.items.every(insideForm)
+		if (item.kind !== "path" && item.kind !== "rectangle") return false
 		const margin =
 			(item.stroke?.width ?? 0) * (item.kind === "rectangle" ? 0.5 : 5)
 		const inside = ([x, y]: ArtworkPoint) =>
@@ -268,8 +268,10 @@ export function formClip(
 								(!p.outgoing || inside(p.outgoing)),
 						),
 					)
-		if (!safe) throw new TypeError("Cannot rule out Form clipping")
+		return safe
 	}
+	return (item: ArtworkItem): ArtworkItem =>
+		insideForm(item) ? item : { kind: "group", clip, items: [item] }
 }
 const arities: Record<string, number> = {
 	q: 0,
@@ -371,6 +373,11 @@ export function drawContent(
 	let path = new PdfPath()
 	let text: PdfText | undefined
 	let clip = false
+	function emit(item: ArtworkItem, layer?: PdfDictionary) {
+		for (const boundary of state.clips ?? [])
+			item = { kind: "group", clip: boundary, items: [item] }
+		ctx.emit(item, layer)
+	}
 	function active() {
 		if (!text) throw new TypeError("Expected BT")
 		return text
@@ -424,14 +431,21 @@ export function drawContent(
 				case "W":
 				case "W*": {
 					const box = path.rectangle
+					if (!box) throw new TypeError("Unsupported clipping path")
+					const [x, y, right, top] = box
 					if (
-						!box ||
-						box[0] > 0 ||
-						box[1] > 0 ||
-						box[2] < ctx.board.width ||
-						box[3] < ctx.board.height
-					)
-						throw new TypeError("Unsupported clipping path")
+						x > 0 ||
+						y > 0 ||
+						right < ctx.board.width ||
+						top < ctx.board.height
+					) {
+						if ((state.clips?.length ?? 0) >= 32)
+							throw new RangeError("Too many nested clipping paths")
+						state.clips = [
+							...(state.clips ?? []),
+							[right - x, 0, 0, top - y, x, y],
+						]
+					}
 					clip = true
 					break
 				}
@@ -449,7 +463,7 @@ export function drawContent(
 				case "B*":
 				case "f*":
 					if (op === "s" || op === "b" || op === "b*") path.close()
-					ctx.emit(
+					emit(
 						path.paint(
 							state,
 							!["s", "S"].includes(op),
@@ -516,7 +530,7 @@ export function drawContent(
 				}
 				case "Do":
 					drawForm(
-						ctx,
+						{ ...ctx, emit },
 						resource(ctx, resources, "XObject", args[0]),
 						resources,
 						state,
@@ -551,7 +565,7 @@ export function drawContent(
 					break
 				case "ET":
 					active().finish(ctx.board, ctx.artboard, ctx.options, (item) =>
-						ctx.emit(item, group),
+						emit(item, group),
 					)
 					text = undefined
 					break

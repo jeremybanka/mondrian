@@ -335,7 +335,7 @@ it("honors paint order with unlayered content and rejects contradictory layer st
 
 it.each([
 	["0 0 1 k", "k at decoded offset"],
-	["0 0 1 1 re W n", "clipping"],
+	["0 0 m 1 1 l W n", "clipping"],
 	["2 0 0 1 0 0 cm 0 0 2 2 re S", "nonuniform"],
 	["[4 1] 0 d 0 0 2 2 re S", "dash"],
 	["0 w 0 0 2 2 re S", "hairlines"],
@@ -364,7 +364,7 @@ it.each([
 	expect(() => artworkFromPdf(raw(input))).toThrow(message)
 })
 
-it("rejects clipped forms and preserves rotated point text", () => {
+it("retains clipped forms and rotated point text", () => {
 	const pdf = createPdfDocument()
 	const face = pdf.standardFont("Helvetica")
 	const clipped = pdf.form({
@@ -372,7 +372,10 @@ it("rejects clipped forms and preserves rotated point text", () => {
 		content: [pdf.graphics((g) => g.rectangle(0, 0, 50, 50).fill())],
 	})
 	pdf.setPages(pdf.page({ mediaBox, content: [clipped] }))
-	expect(() => artworkFromPdf(pdf)).toThrow(/Form clipping/u)
+	expect(artworkFromPdf(pdf).layers[0]!.items[0]).toMatchObject({
+		kind: "group",
+		clip: [10, 0, 0, 10, 0, 0],
+	})
 	const label = pdf.text((t) => t.font(face, 10).show("Hello"))
 	pdf.setPages(
 		pdf.page({
@@ -535,7 +538,6 @@ it.each([
 
 it.each([
 	[{ Group: dictionary({ S: name("Transparency") }) }, "Form group"],
-	[{ Matrix: array(1, 0.5, 0, 1, 0, 0) }, "transformed Form clip"],
 	[{ Matrix: array(1, 2) }, "six matrix entries"],
 	[{ Matrix: 1 }, "Form matrix"],
 	[{ BBox: array(1, 2) }, "Form BBox"],
@@ -673,4 +675,18 @@ it("does not silently replace calibrated colors or lose empty lines", async () =
 	await expect(
 		withIllustratorEditing(blank, { areaText: () => null }),
 	).rejects.toThrow(/blank lines/u)
+})
+
+it("scopes partial clipping rectangles through q/Q without clipping later siblings", () => {
+	const art = artworkFromPdf(
+		raw("q 20 10 12 14 re W* n 0 0 50 50 re f Q 1 2 3 4 re f"),
+	)
+	expect(art.layers[0]!.items).toMatchObject([
+		{
+			kind: "group",
+			clip: [12, 0, 0, 14, 20, 10],
+			items: [{ kind: "rectangle" }],
+		},
+		{ kind: "rectangle" },
+	])
 })

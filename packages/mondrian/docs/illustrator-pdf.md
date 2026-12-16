@@ -19,14 +19,14 @@ The table covers the semantic PDF builder and its text, graphics and color callb
 | `path`, `rectangle`, `graphics`, path construction, fill, stroke, caps and widths         | Bézier and compound paths with shared paint                                 | Reject device hairlines and nonuniform or sheared strokes. M86 tested two closed rectangular contours with fill and stroke.                                                              |
 | Process and spot fill and stroke, `paintState`                                            | One process model plus gray and supported named tints                       | M91 covers paths. M110–M114 and M118–M130 cover live text, linear CMYK/RGB spot alternates and mode 1 overprint. M122–M123 are ordinary PDF controls.                                    |
 | `standardFont`, `text`, font selection, positioning, `show`, leading and line advances    | Installed fonts, point text and single-story area frames                    | Twelve standard WinAnsi faces. No Symbol, ZapfDingbats or custom encodings. Parsed multiline text needs caller intent. Only fixed flow preserves blank paragraphs. Check M88 and M89.    |
-| Text rendering mode, character and word spacing, horizontal scale and rise                | Character runs in a live story                                              | Tracking must use whole thousandths of an em. M88 covers selected styles. M118–M121 exercise stroke width, fill and independent runs.                                                    |
+| Text rendering mode, character and word spacing, horizontal scale and rise                | Character runs in a live story                                              | Tracking must use whole thousandths of an em. M88 covers selected styles. M118–M121 cover widths and runs, M134–M137 cover transforms and caps, and M160–M163 cover first entry.         |
 | `jpeg`, `image`, `rgbImage`, `placeImage`, `drawImage`                                    | Embedded raster samples under each placement transform                      | Baseline gray/RGB JPEG and supported eight-bit sample planes. Check M92 and M93. CMYK samples, profile interpretation and intent restrictions have no desktop verification here.         |
 
 `compile` and `serialize` remain PDF operations. Augmentation retains the public PDF objects including metadata and image resources. The editable representation does not replicate every PDF concept. Passing a compiled or parsed document also loses the builder’s logical names, grouping and frame declarations.
 
 ### Remaining builder limits
 
-- **Text.** Symbol and ZapfDingbats need separate encoding support. The exporter requires installed matching faces, valid WinAnsi text, representable tracking and positive frame geometry. Reflow uses installed metrics and may overset. Blank paragraphs need fixed flow. Area-text editing can prompt about layout changes. Live text strokes need solid, positive widths representable at five decimals, default joins and default miter limits. Use horizontal character scaling for width changes. Nonuniform and sheared stroke matrices are rejected. Parsed multiline text needs explicit frame intent.
+- **Text.** Symbol and ZapfDingbats need separate encoding support. The exporter requires installed matching faces, valid WinAnsi text, representable tracking and positive frame geometry. Reflow uses installed metrics and may overset. Blank paragraphs need fixed flow. Check first text entry and reflow on the target Illustrator version. Live text strokes need solid, positive widths representable at five decimals, default joins and default miter limits. Use horizontal character scaling for width changes. Nonuniform and sheared stroke matrices are rejected. Parsed multiline text needs explicit frame intent.
 - **Color.** The PDF builder can describe mode 0 overprint, nonlinear or non-paper tint transforms, gray and ICC-qualified RGB spot alternates, and mixtures of process models. The editable target has no verified faithful mapping for them. Active overprinting requires mode 1 and CMYK or spot paint. Native profile assignment and print appearance remain unverified.
 - **Geometry and layers.** Limits include the 16,382 pt canvas, device hairlines, nonuniform or sheared strokes, processing-step groups, incompatible layer orders and groups crossing layer boundaries. Form instances expand independently. The editable document does not preserve a shared Form definition or PDF page-tree hierarchy. PDF visibility locks and Illustrator artwork locks have different semantics.
 - **Images.** The exporter uses embedded samples and supports a single compatible RGB source profile or CMYK destination. Explicit per-image rendering intents, incompatible profiles and more than 256 MiB of expanded native image samples are rejected. CMYK image appearance and profile behavior still need desktop checks.
@@ -44,7 +44,7 @@ T90, T91 and T92 were independently inspected as preserved Illustrator 31.0.1 PD
 
 ### Independently generated proofs
 
-Build the package, then run `node packages/mondrian/examples/illustrator-text-ink.ts output` with an existing output directory. No specimen is used at runtime. Point labels use the standard PDF Helvetica face mapped to ArialMT in Illustrator with explicit 21.6 pt leading. They match the specimen origin and size. The paragraph is a separate 185 × 65 pt reflowing frame with 18 pt type and 24 pt leading.
+Build the package, then run `node packages/mondrian/examples/illustrator-text-ink.ts output` with an existing output directory. No specimen is used at runtime. Point labels use the standard PDF Helvetica face mapped to ArialMT in Illustrator with explicit 21.6 pt leading. They match the specimen origin and size. The paragraph is a separate 185 × 65 pt reflowing frame with 18 pt type and 24 pt leading. The script now writes M161 for the paragraph. M114 below records the earlier export.
 
 | Proof | Selected character results in Illustrator 31.0.1 on macOS                                                                                                                                          |
 | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -56,7 +56,7 @@ Build the package, then run `node packages/mondrian/examples/illustrator-text-in
 
 M110–M113 opened without observed warnings as live Arial Regular 18 pt text. The tester inserted a character in M110–M112. No missing ink or substitution was observed. M111 looked paler in the public preview than T91. Automated checks independently inspect the named style references, per-run settings and process fallback. Public plate renders measured peak Sea Glass coverage of 102/255 in M111 and M113 and 204/255 in M114.
 
-**First-edit warning.** Entering M114 with the Type tool repeatedly prompted that the text was created in another version and editing might change layout. M117 (spot runs without overprint), M116 (process runs) and M115 (uniform black) gave the same warning. Continuing left “Black Glass Deep” and “Over Plain Glass” on their original two lines by eye in all four. The warning can occur without mixed runs, spot colors or overprint. Its cause remains unresolved. The tester discarded edits. These observations do not establish save/reopen behavior for these inks, plate output on press, color accuracy, other Illustrator versions or Windows.
+**First-edit warning.** Entering M114 with the Type tool repeatedly prompted that the text was created in another version and editing might change layout. M117 (spot runs without overprint), M116 (process runs) and M115 (uniform black) gave the same warning. Continuing left “Black Glass Deep” and “Over Plain Glass” on their original two lines by eye in all four. These historical proofs warned even without mixed runs, spot colors or overprint. See the [single-field investigation and new package proofs](#fresh-area-text-and-the-first-edit-warning). The tester discarded edits. The M161 preserving resave is recorded separately below. These original checks do not establish plate output on press, color accuracy, other Illustrator versions or Windows.
 
 ## Live text strokes and spot alternates
 
@@ -122,7 +122,7 @@ M131–M133 were specimen-assisted diagnostics based on M114. M131 added the res
 
 ### Fresh area text and the first-edit warning
 
-T101 was authored from scratch in Illustrator 31.0.1 on macOS. It is a preserving PDF 1.5. The tester reported no warning on reopen or first text entry. A temporary X in the first Glass left both lines ending in Deep and Glass. The edit was discarded. M115 is the earlier generated black control that warned on first entry.
+T101 was authored from scratch in Illustrator 31.0.1 on macOS. Its PDF 1.5 data includes three private blocks and the preserve-editing flag set to 1. The tester reported no warning on reopen or first text entry. A temporary X in the first Glass left both lines ending in Deep and Glass. The edit was discarded. M115 is the earlier generated black control that warned on first entry.
 
 | File                 | SHA-256                                                            |
 | -------------------- | ------------------------------------------------------------------ |
@@ -133,22 +133,46 @@ Both have a 340 × 120 pt CMYK board, a Type layer, a rectangular confining path
 
 Both public pages start at PDF (24, 84). T101 uses a subset of ArialMT with an 18× text matrix and a rounded −1.333 line displacement (23.994 pt). M115 uses Helvetica at 18 pt and 24 pt leading. Neither identical font metrics nor pixel equality between the two source PDFs is assumed. Both native text documents report 7.11.0. T101 also carries additional font, style, composition and layout data.
 
-The M138–M149 controls all validated and rendered identically to M115 in PDFium at 144 dpi. They change private data only. For each desktop check below on macOS Illustrator 31.0.1, the document opened normally. The tester canceled any first-entry warning and observed unchanged line endings before and after entry or cancellation. No control was edited or saved.
+The M138–M157 controls all validated and rendered identically to M115 in PDFium at 144 dpi. They change private data only. For each desktop check below on macOS Illustrator 31.0.1, the document opened normally. The tester canceled any first-entry warning and observed unchanged line endings before and after entry or cancellation. No control was edited or saved.
 
-| Diagnostic | Private change relative to M115                                      | First text entry   |
-| ---------- | -------------------------------------------------------------------- | ------------------ |
-| M138       | T101 primary text document                                           | No warning         |
-| M139       | M138 without the saved line and glyph layout                         | No warning         |
-| M140       | M139 without the story’s composition reference                       | No warning         |
-| M141       | Composition record, reference and paired font-version entries        | Warning            |
-| M142       | T101 text document preferences and composition record                | Warning            |
-| M143       | T101 text resources, retaining the M115 frame, story and preferences | No warning         |
-| M144, M145 | Conditional frame and default-style controls                         | Skipped after M143 |
-| M146       | Add only field 34 set to zero in the normal paragraph style          | Warning            |
-| M147       | T101 normal paragraph style alone                                    | No warning         |
-| M148, M149 | Conditional character-style and font controls                        | Skipped after M147 |
+| Diagnostic       | Private change relative to M115                                      | First text entry   |
+| ---------------- | -------------------------------------------------------------------- | ------------------ |
+| M138             | T101 primary text document                                           | No warning         |
+| M139             | M138 without the saved line and glyph layout                         | No warning         |
+| M140             | M139 without the story’s composition reference                       | No warning         |
+| M141             | Composition record, reference and paired font-version entries        | Warning            |
+| M142             | T101 text document preferences and composition record                | Warning            |
+| M143             | T101 text resources, retaining the M115 frame, story and preferences | No warning         |
+| M144, M145       | Conditional frame and default-style controls                         | Skipped after M143 |
+| M146             | Add only field 34 set to zero in the normal paragraph style          | Warning            |
+| M147             | T101 normal paragraph style alone                                    | No warning         |
+| M148, M149       | Conditional character-style and font controls                        | Skipped after M147 |
+| M150             | Only the nested paragraph field `/32 << /38 0 >>`                    | Warning            |
+| M151             | Paragraph fields 21 through 29                                       | No warning         |
+| M152, M153       | Conditional spacing and trailing-field controls                      | Skipped after M151 |
+| M154, M155, M156 | Only `/23 false`, `/24 0` or `/26 false` respectively                | Warning in each    |
+| M157             | Only `/29 false` in the normal paragraph style                       | No warning         |
 
-M147 narrowed the difference to the normal paragraph style. These controls separate the warning from the public page, the saved line cache and the explicit composition link in the tested files. They do not establish a specification for the private format.
+M147 isolated the normal paragraph style. The original M115 omits field 29 there, the warning-producing M114 resave contains `/29 true` and T101 contains `/29 false`. The M157 single-field result shows that explicitly writing false was sufficient in this control. Neither a saved line cache nor a composition link was necessary. The underlying meaning of this private field and the conditions for all Illustrator layout warnings remain unknown.
+
+### Independent area-text retest
+
+Run `node packages/mondrian/examples/illustrator-area-entry.ts output` with a fresh output directory after building. The exporter writes `/29 false` once in the named normal paragraph style when a document contains an area frame. It leaves the separate document defaults, per-story runs and point-only documents unchanged. The implementation uses no specimen data.
+
+M160 matches M157’s decoded primary text data and surrounding native artwork. M161, M162 and M163 each differ by only that one field in decoded artwork compared with M114, M106 and the viewport-corrected fixed-text example respectively. All four PDFs validated. Each public page matched its preceding control pixel for pixel at 144 dpi in PDFium. This comparison does not measure Illustrator’s display or print output.
+
+On Illustrator 31.0.1 for macOS all four package outputs opened and allowed first text entry without warnings. The tester discarded the following probes without saving.
+
+| Proof               | Desktop observations                                                                                                                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M160 black          | The lines ended in Deep and Glass. Inserting X preserved the line breaks.                                                                                                                                     |
+| M161 mixed          | The same line endings survived an X insertion, which inherited Sea Glass 40%. Both Glass runs showed 40% and Deep 80%. Overprint Fill was on for Over and off for the first line, Plain and the second Glass. |
+| M162 Coastal Garden | Narrowing the paragraph reflowed three lines to four.                                                                                                                                                         |
+| M163 fixed          | Widening the frame kept “Salt and sun” and “Wind and rain” on separate lines.                                                                                                                                 |
+
+In a separate run, the tester entered M161 without editing and saved a separate M161-Illustrator-resave.pdf with Acrobat 6 / PDF 1.5 and Preserve Illustrator Editing enabled. The copy reopened and allowed first Type entry without a warning. The lines still ended in Deep and Glass before and after entry. A temporary X in the first Glass inherited Sea Glass 40% and kept those endings. The tester discarded that edit and preserved the original. This is one reported desktop round trip on macOS Illustrator 31.0.1. The saved copy was not independently inspected. It does not establish the other runs’ settings after saving or behavior under other presets.
+
+M162’s SHA-256 is `fb80a8bc2a72b5402bca168f352aa1f356b611298c155d403dc9427e706cc5e1`. The browser encoder reproduces this digest. Windows, other Illustrator versions, other fonts and arbitrary combinations remain unverified.
 
 ## Opening view and coordinates
 
@@ -176,7 +200,7 @@ All four files opened without warnings, unexpected page clipping or apparent vis
 - **M108** opened centered at 479.33% with the complete page, tiles and label visible, Paper locked and Extra hidden.
 - **M109** opened centered with the complete page and both clipped stripe groups visible, including the rotated group.
 
-To reproduce, build the package and run `node packages/mondrian/examples/illustrator-coverage.ts output` with a fresh output directory. M106–M109 correspond to the regenerated M89, M90, M87 and M94 examples respectively. M106’s SHA-256 was `dc6cdf612a83c6fb23e8d7692172357726787faac22256eb5761598e0a8c8a16`.
+To reproduce, build the package and run `node packages/mondrian/examples/illustrator-coverage.ts output` with a fresh output directory. M106–M109 were the M89, M90, M87 and M94 examples respectively at the viewport revision. The current M89 output includes the later M162 paragraph change. M106’s SHA-256 was `dc6cdf612a83c6fb23e8d7692172357726787faac22256eb5761598e0a8c8a16`.
 
 Across the eight examples, all nine public pages matched their pre-change PDFium renders at 144 dpi. The decoded artwork matched after removing the creator and view changes. Automated checks also cover small artboards and boards wrapped across rows. The desktop tests did not cover those extremes, other window sizes, display scaling, platforms, versions or saving and reopening these four new exports. Exact zoom and framing may vary by workspace.
 
@@ -219,7 +243,7 @@ The tester discarded the post-reopen edits. These are visual and interactive obs
 
 ## Artwork-first desktop checks
 
-These checks used the original M67. Running `node packages/mondrian/examples/coastal-garden.ts` with an existing output directory now generates the M106 revision of `Coastal Garden - Editable.pdf`. Check the Paper, Illustration and Typography layers, the point labels, the reflowing paragraph and the movable Sun path. Drag the frame edge to check reflow. Editing width in Transform can scale the type.
+These checks used the original M67. Running `node packages/mondrian/examples/coastal-garden.ts` with an existing output directory now generates the M162 revision of `Coastal Garden - Editable.pdf`. Check the Paper, Illustration and Typography layers, the point labels, the reflowing paragraph and the movable Sun path. Drag the frame edge to check reflow. Editing width in Transform can scale the type.
 
 ### Repeated saves
 

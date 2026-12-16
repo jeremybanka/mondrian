@@ -96,5 +96,5 @@ if (import.meta.main) {
 	const story = await withIllustratorEditing(inkParagraph(), {
 		areaText: () => inkFrame,
 	})
-	await writeFile(join(dir, "M114-runs.pdf"), serializePdf(story))
+	await writeFile(join(dir, "M161-mixed.pdf"), serializePdf(story))
 }

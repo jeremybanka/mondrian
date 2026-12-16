@@ -18,6 +18,8 @@ import {
 	strokeTransform,
 	strokeTransforms,
 } from "../../examples/illustrator-text-transforms.ts"
+import { blackParagraph } from "../../examples/illustrator-area-entry.ts"
+import { typeProof } from "../../examples/illustrator-coverage.ts"
 import { compoundProof } from "../../examples/illustrator-from-pdf.ts"
 import { zstdDecompressSync } from "node:zlib"
 import { expect, it } from "vite-plus/test"
@@ -728,6 +730,42 @@ it("links the live character paint to a named tint independently of fill overpri
 				}
 			}
 		}
+})
+
+it("writes the T101 first-edit default once in the named paragraph style for area text", async () => {
+	const area = { areaText: () => inkFrame }
+	for (const pdf of [blackParagraph(), inkParagraph()]) {
+		for (const source of [pdf, parsePdf(pdf.serialize())]) {
+			for (const doc of [
+				await withIllustratorEditing(source, area),
+				await browserEditing(source, area),
+				compileIllustratorPdf(artworkFromPdf(source, area)),
+			]) {
+				checkStyle(serializePdf(doc), true)
+			}
+		}
+	}
+	checkStyle(serializePdf(await withIllustratorEditing(typeProof())), true)
+	checkStyle(serializePdf(compileIllustratorPdf(editableCoastalGarden)), true)
+	checkStyle(
+		serializePdf(await withIllustratorEditing(inkLabel(false, false))),
+		false,
+	)
+
+	function checkStyle(bytes: Uint8Array, areaText: boolean) {
+		const data = engine(extract(bytes).native)
+		// /6 is the paragraph-style resource. Stop before /8 (frame geometry)
+		// to distinguish it from the document defaults and paragraph runs.
+		const style = data.slice(
+			data.indexOf("/6 << /0 [ << /0 << /97 ("),
+			data.indexOf("/8 << /0 [ << /0 << /97 ("),
+		)
+		expect(style.replaceAll("\0", "")).toContain("[Normal Paragraph Style]")
+		expect(style).toContain(
+			areaText ? "/9 false /29 false /33 0 /35 0" : "/9 false /33 0 /35 0",
+		)
+		expect(data.match(/\/29 false/gu) ?? []).toHaveLength(areaText ? 1 : 0)
+	}
 })
 
 it("reuses two named tint styles across one story and resets overprint on the next run", async () => {

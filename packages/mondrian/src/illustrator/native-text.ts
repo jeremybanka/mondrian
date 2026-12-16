@@ -389,17 +389,21 @@ export function textDocument(
 		[57, "false"],
 		[92, "0.0"],
 	)
-	const normalPara = fields(
-		[0, "0"],
-		[1, "0.0"],
-		[2, "0.0"],
-		[3, "0.0"],
-		[4, "0.0"],
-		[5, "0.0"],
-		[9, "false"],
-		[33, "0"],
-		[35, "0"],
-	)
+	function paragraphStyle(area: boolean) {
+		const style = fields(
+			[0, "0"],
+			[1, "0.0"],
+			[2, "0.0"],
+			[3, "0.0"],
+			[4, "0.0"],
+			[5, "0.0"],
+			[9, "false"],
+		)
+		// T101 and the M157 single-field control isolate this default in the
+		// named style. Omitting it prompted on first edit of M115 in 31.0.1.
+		if (area) style.set(29, "false")
+		return style.set(33, "0").set(35, "0")
+	}
 	const resources = fields(
 		[1, fontSet],
 		[
@@ -418,7 +422,7 @@ export function textDocument(
 				fields(
 					[97, id("paragraph")],
 					[0, utf("[Normal Paragraph Style]")],
-					[5, normalPara],
+					[5, paragraphStyle(frames.some((it) => it.kind === "areaText"))],
 				),
 			),
 		],
@@ -449,7 +453,7 @@ export function textDocument(
 		[0, settings],
 		[1, frames.map((it, i) => storyData(it, i, fonts, spotName))],
 		[2, normalChar],
-		[3, normalPara],
+		[3, paragraphStyle(false)],
 	)
 	const root = fields([98, fields([0, "14"])], [0, resources], [1, document])
 	const engine = print(root, true)

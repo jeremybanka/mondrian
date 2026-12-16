@@ -13,6 +13,18 @@ function literal(label: string) {
 		throw new TypeError("Illustrator artboard names require printable ASCII")
 	return "(" + label.replace(/[()\\]/gu, "\\$&") + ")"
 }
+function layerLiteral(name: string) {
+	// Ln contains UTF-8 bytes in a PostScript string. Keep the record ASCII.
+	return (
+		"(" +
+		Array.from(new TextEncoder().encode(name), (b) =>
+			b >= 32 && b <= 126 && ![40, 41, 92].includes(b)
+				? String.fromCharCode(b)
+				: "\\" + b.toString(8).padStart(3, "0"),
+		).join("") +
+		")"
+	)
+}
 function pathGeometry(
 	points: readonly ArtworkAnchor[],
 	closed: boolean,
@@ -37,15 +49,40 @@ function pathGeometry(
 	return ops
 }
 const appearance = ["0 1 0 0 0 Xy", "0 J 0 j 1 w 10 M []0 d", "0 XR"]
-// Illustrator interprets underscores in XMLUIDs as spaces. Literal spaces
-// in this field cause the entire file to open through recovery.
-function identifier(label: string, seen: Set<string>) {
-	if (!/^[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*$/u.test(label))
-		throw new TypeError("Unsupported Illustrator layer or item name: " + label)
-	if (seen.has(label))
-		throw new TypeError("Duplicate Illustrator layer or item name: " + label)
-	seen.add(label)
-	return "%_/XMLUID : (" + label.replaceAll(" ", "_") + ") ; (AI10_ArtUID) ,"
+// AI10_ArtUID is an XML ID, not a display string. A raw space triggers
+// Illustrator's recovery dialog. A numbered suffix disambiguates duplicates.
+function identifiers() {
+	const next = new Map<string, number>()
+	return (label: string) => {
+		if (/[^\x20-\uD7FF\uE000-\uFFFD]/u.test(label))
+			throw new TypeError(
+				"Unsupported Illustrator layer or item name: " + label,
+			)
+		const base = label.replace(/[^a-zA-Z]|^./gu, (c, i: number) => {
+			if ((i && /[0-9.:-]/u.test(c)) || /[a-zA-Z]/u.test(c)) return c
+			if (
+				c === " " &&
+				i < label.length - 1 &&
+				!/^x(?:[\da-f]{2}|[\da-f]{4})(?:[^a-z\d.:-]|$)/iu.test(
+					label.slice(i + 1),
+				)
+			)
+				return "_"
+			return (
+				"_x" +
+				c
+					.charCodeAt(0)
+					.toString(16)
+					.toUpperCase()
+					.padStart(c.charCodeAt(0) > 255 ? 4 : 2, "0") +
+				"_"
+			)
+		})
+		const n = next.get(base) ?? 0
+		next.set(base, n + 1)
+		const id = n ? base + "_" + String(n).padStart(20, "0") + "_" : base
+		return "%_/XMLUID : (" + id + ") ; (AI10_ArtUID) ,"
+	}
 }
 function identity(uid: string) {
 	return ["%_/ArtDictionary :", uid, "%_;", "%_"]
@@ -104,43 +141,42 @@ function shape(
 	)
 }
 function layers(art: ArtworkDocument, frames: TextFrame[]) {
-	const seen = new Set<string>()
+	const identifier = identifiers()
 	const h = art.artboards[0]!.height
 	const colors = ["79 128 255", "255 79 79", "79 180 80", "190 100 220"]
+	function draw(it: ArtworkItem, serial: string): string {
+		const uid = identifier(it.name ?? "Item " + serial)
+		if (it.kind === "group") {
+			const children = it.items
+				.map((child, i) => draw(child, serial + " " + (i + 1)))
+				.join("")
+			return lines("u") + children + lines("U", ...identity(uid), "9 () XW")
+		}
+		if (it.kind === "areaText" || it.kind === "pointText") {
+			const index = frames.length
+			frames.push(it)
+			return textFrame(it, index, h, uid)
+		}
+		return shape(it, h, uid)
+	}
 	return art.layers
 		.map((layer, i) => {
-			if (layer.visible === false || layer.locked)
-				throw new TypeError(
-					"Editable Illustrator PDFs require visible, unlocked layers",
-				)
-			const uid = identifier(layer.name, seen)
+			const uid = identifier(layer.name)
 			const body = layer.items
-				.map((it, j) => {
-					if (it.kind === "group")
-						throw new TypeError(
-							"Editable Illustrator PDFs do not support groups",
-						)
-					const name = identifier(
-						it.name ?? "Item " + (i + 1) + " " + (j + 1),
-						seen,
-					)
-					if (it.kind === "areaText" || it.kind === "pointText") {
-						const index = frames.length
-						frames.push(it)
-						return textFrame(it, index, h, name)
-					}
-					return shape(it, h, name)
-				})
+				.map((it, j) => draw(it, i + 1 + " " + (j + 1)))
 				.join("")
 			return (
 				lines(
 					"%AI5_BeginLayer",
-					"1 1 1 1 0 0 1 " +
+					Number(layer.visible !== false) +
+						" 1 " +
+						Number(!layer.locked) +
+						" 1 0 0 1 " +
 						Number(i === art.layers.length - 1) +
 						" " +
 						colors[i % colors.length] +
 						" 0 50 0 Lb",
-					literal(layer.name) + " Ln",
+					layerLiteral(layer.name) + " Ln",
 					body ? "1 AE" : "0 AE",
 					...identity(uid),
 					"0 A",

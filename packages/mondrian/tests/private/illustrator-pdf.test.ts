@@ -285,3 +285,18 @@ it("attaches the named builder story without rebuilding it from anonymous PDF op
 	expect(compiled.native).not.toContain("/ConfiningPath")
 	expect(compiled.native).not.toContain("Shore_note")
 })
+
+it("keeps nested group boundaries, layer flags and globally unique XML names", async () => {
+	const { groupedProof } =
+		await import("../../examples/illustrator-coverage.ts")
+	const { native } = extract(serializePdf(groupedProof()))
+	expect(native).toMatch(/1 1 0 1 [^\r]+ Lb\r\(Paper\) Ln/u)
+	expect(native).toMatch(/0 1 1 1 [^\r]+ Lb\r\(Extra\) Ln/u)
+	expect(native.match(/^[uU]$/gmu)).toEqual(["u", "u", "U", "U"])
+	expect(native).toContain("(_x32__tiles)")
+	expect(native).toContain("(Pair__x2B__label)")
+	expect(native).toContain("(Tile_x5F_1_00000000000000000002_)")
+	expect(native).toMatch(
+		/U\r%_\/ArtDictionary :\r%_\/XMLUID : \(_x32__tiles\)[\s\S]*\/AI11Text :/u,
+	)
+})

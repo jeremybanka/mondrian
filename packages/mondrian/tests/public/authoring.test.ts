@@ -158,7 +158,7 @@ it("keeps named editable items, exact scaled frames and nested groups without co
 		},
 	])
 	expect(serializeIllustratorScript(art)).toContain("Advice")
-	expect(() => compileIllustratorPdf(art)).toThrow(/group/iu)
+	expect(() => compileIllustratorPdf(art)).not.toThrow()
 	const proof = compileArtworkPdf(art, { fonts: { ArialMT: "Helvetica" } })
 	const pixels = async (data: Uint8Array, resolution: number) =>
 		Buffer.from((await renderPdf(data, { resolution })).pages[0]!.pixels)

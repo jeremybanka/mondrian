@@ -251,24 +251,15 @@ it("rejects unsupported editable artwork instead of silently flattening it", () 
 		compileIllustratorPdf({ ...single(), artboards: [board, board] }),
 	).toThrow(/one artboard/u)
 	expect(() =>
-		compileIllustratorPdf({
-			...single(),
-			layers: [{ name: "Type", locked: true, items: [] }],
-		}),
-	).toThrow(/unlocked/u)
-	expect(() =>
-		compileIllustratorPdf(single({ kind: "group", items: [frame] })),
-	).toThrow(/groups/u)
-	expect(() =>
 		compileIllustratorPdf(single({ ...frame, flow: "fixed" })),
 	).toThrow(/reflow/u)
 	expect(() => compileIllustratorPdf(single(copy))).toThrow(/ArialMT/u)
 	expect(() =>
-		compileIllustratorPdf(single({ ...frame, name: "A_B" })),
+		compileIllustratorPdf(single({ ...frame, name: "A\nB" })),
 	).toThrow(/name/u)
 	expect(() =>
 		compileIllustratorPdf(single({ ...frame, name: "Type" })),
-	).toThrow(/Duplicate/u)
+	).not.toThrow()
 	expect(() =>
 		compileIllustratorPdf(single({ ...frame, lines: [""] })),
 	).toThrow(/nonempty/u)

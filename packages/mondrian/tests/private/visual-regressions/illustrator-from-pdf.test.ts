@@ -76,3 +76,12 @@ it("keeps the inner contour painted only under nonzero winding", async () => {
 		),
 	).toBe(true)
 })
+
+it("renders two visible tiles and a caption with the third tile hidden", async () => {
+	const { groupedProof } =
+		await import("../../../examples/illustrator-coverage.ts")
+	await expect(serializePdf(groupedProof())).toMatchPdfArtifact(
+		"illustrator-groups",
+		visualArtifactOptions,
+	)
+})

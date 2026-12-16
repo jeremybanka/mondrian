@@ -162,7 +162,7 @@ The result is a new `PdfDocument`. Mondrian compiles the builder once and derive
 
 - The exporter keeps the PDF version, document information, IDs, page boxes, content streams, resources and optional content configuration. It adds the Illustrator entry to the page’s `PieceInfo` and sets `LastModified`. Serialization writes a new file with new offsets. This does not preserve signed bytes.
 - You can also pass `pdf.compile()` or `parsePdf(bytes)`. The public operators lack item names and frame geometry. Single lines default to point labels. For a multiline run, supply a known frame with `areaText` or explicitly return `null` for separate labels. The live builder’s `frame` takes precedence.
-- Unsupported content rejects the promise. Use a single page (PDF 1.3 or later), flat visible layers, solid RGB or gray paths and upright standard Helvetica text. Illustrator uses installed Arial and recomposes reflowing stories. Its line breaks and font metrics can differ from the public page. Groups, hidden layers, fixed paragraphs, custom fonts, images, spot or CMYK paint, transparency groups, annotations and existing Illustrator data are among the rejected cases. See [experimental support](#experimental-editable-pdf-support) for naming and text limits.
+- Unsupported content rejects the promise. Use a single page (PDF 1.3 or later), flat layers and nested artwork groups, solid RGB or gray paths and upright standard Helvetica text. Illustrator uses installed Arial and recomposes reflowing stories. Its line breaks and font metrics can differ from the public page. Fixed paragraphs, custom fonts, images, spot or CMYK paint, transparency groups, annotations and existing Illustrator data are among the rejected cases. See [experimental support](#experimental-editable-pdf-support) for naming and text limits.
 
 ### Start from an artwork description
 
@@ -272,7 +272,7 @@ Run `node packages/mondrian/examples/illustrator-from-pdf.ts` after building to 
 
 ### Experimental editable PDF support
 
-Use one artboard with a printable ASCII name and flat, visible, unlocked layers. Give layers and items unique names across the document. Start each name with an ASCII letter and use letters, digits and single spaces.
+Use one artboard with a printable ASCII name. Layers support initial visibility and artwork-level locking. Groups nest within layers. Repeated names, punctuation and spaces get distinct XML identifiers. Use nonempty layer and item names without control characters or supplementary Unicode characters. These extensions await Illustrator desktop verification.
 
 - **Paths** support RGB fills, solid strokes and compound contours with nonzero or even-odd winding. Gray maps to equal RGB channels.
 - **Text** supports WinAnsi point labels and reflowing area text. Use standard Helvetica in a PDF source or `ArialMT` in an artwork description. Illustrator joins the supplied area-text lines with spaces and recomposes the paragraph in installed Arial. The frame top is the first baseline Y plus `firstBaseline`. Point labels use 120% leading. Mondrian rounds native text engine values to five decimal places. Check wrapping and overflow in Illustrator.

@@ -210,9 +210,9 @@ it("fails before returning partial artwork or changing unsupported input", async
 			layers: [{ name: "Hidden", visible: false, content: [box] }],
 		}),
 	)
-	await expect(withIllustratorEditing(pdf)).rejects.toThrow(/visible/u)
+	expect(validatePdf(await withIllustratorEditing(pdf))).toEqual([])
 	pdf.setPages(pdf.page({ mediaBox, content: [pdf.group({ content: [box] })] }))
-	await expect(withIllustratorEditing(pdf)).rejects.toThrow(/groups/u)
+	expect(validatePdf(await withIllustratorEditing(pdf))).toEqual([])
 	const label = pdf.text({
 		at: [12, 34],
 		font: pdf.standardFont("Courier"),

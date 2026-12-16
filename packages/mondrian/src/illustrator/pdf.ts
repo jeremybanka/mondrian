@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
-import type {
-	PdfContent,
-	PdfFont,
-	PdfGraphicsBuilder,
-	StandardFontName,
-} from "../content.ts"
+import type { PdfContent, PdfFont, StandardFontName } from "../content.ts"
 import { createPdfDocument, rectangle } from "../document-builder.ts"
 import type { PdfDocument } from "../objects.ts"
-import type { ArtworkAnchor, ArtworkDocument, ArtworkItem } from "./artwork.ts"
+import type { ArtworkDocument, ArtworkItem } from "./artwork.ts"
 import { validateArtwork } from "./artwork.ts"
 
 export interface ArtworkPdfOptions {
@@ -15,20 +10,6 @@ export interface ArtworkPdfOptions {
 	readonly fonts?: Readonly<
 		Record<string, Exclude<StandardFontName, "Symbol" | "ZapfDingbats">>
 	>
-}
-
-function segment(
-	g: PdfGraphicsBuilder,
-	from: ArtworkAnchor,
-	to: ArtworkAnchor,
-) {
-	if (from.outgoing || to.incoming) {
-		g.curveTo(
-			...(from.outgoing ?? from.at),
-			...(to.incoming ?? to.at),
-			...to.at,
-		)
-	} else g.lineTo(...to.at)
 }
 
 /** Lower reference lines and vector geometry through Mondrian's semantic PDF builder. */
@@ -67,35 +48,7 @@ export function compileArtworkPdf(
 				}),
 			]
 		}
-		return [
-			pdf.graphics((g) => {
-				if (item.fill) g.fillColor(item.fill)
-				if (item.stroke)
-					g.strokeColor(item.stroke.color)
-						.lineWidth(item.stroke.width)
-						.lineCap(item.stroke.cap ?? "butt")
-				if (item.kind === "rectangle")
-					g.rectangle(...item.at, item.width, item.height)
-				else {
-					for (const contour of [item, ...(item.subpaths ?? [])]) {
-						const points = contour.points
-						const first = points[0]!,
-							last = points[points.length - 1]!
-						g.moveTo(...first.at)
-						for (let i = 1; i < points.length; i++)
-							segment(g, points[i - 1]!, points[i]!)
-						if (contour.closed) {
-							if (last.outgoing || first.incoming) segment(g, last, first)
-							g.closePath()
-						}
-					}
-				}
-				const rule = item.kind === "path" ? item.fillRule : undefined
-				if (item.fill && item.stroke) g.fillAndStroke(rule)
-				else if (item.fill) g.fill(rule)
-				else g.stroke()
-			}),
-		]
+		return [item.kind === "rectangle" ? pdf.rectangle(item) : pdf.path(item)]
 	}
 	const layers = document.layers.map((layer) => ({
 		layer,

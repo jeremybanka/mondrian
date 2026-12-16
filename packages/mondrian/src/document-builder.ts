@@ -1,6 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import {
+	transformMatrix,
+	itemName,
+	pathContent,
+	rectangleContent,
+	imageContent,
+	textContent,
+	type PdfGroupOptions,
+	type PdfImagePlacement,
+	type PdfMatrix,
+	type PdfPathOptions,
+	type PdfRectangleOptions,
+	type PdfTextOptions,
+	type PdfTransformOptions,
+} from "./authoring.ts"
+import {
 	copyPageLayers,
 	planPageLayers,
 	type PdfPageLayer,
@@ -138,7 +153,7 @@ export interface PdfDocumentBuilderOptions {
 export interface PdfDocumentBuilder {
 	/** A q/cm/Q content scope; reusable Form content keeps its XObject identity. */
 	transform(
-		matrix: readonly [number, number, number, number, number, number],
+		matrix: PdfMatrix | PdfTransformOptions,
 		content: readonly PdfContent[],
 	): PdfContent
 	optionalContentGroup(
@@ -160,6 +175,13 @@ export interface PdfDocumentBuilder {
 	jpeg(bytes: Uint8Array): PdfImage
 	image(data: PdfCmykImageData): PdfImage
 	rgbImage(data: PdfRgbImageData): PdfImage
+	/** Scope graphics state and preserve logical grouping for editable output. */
+	group(options: PdfGroupOptions): PdfContent
+	path(options: PdfPathOptions): PdfContent
+	rectangle(options: PdfRectangleOptions): PdfContent
+	placeImage(options: PdfImagePlacement): PdfContent
+	/** Draw a label or explicit reference lines at the supplied baseline. */
+	text(options: PdfTextOptions): PdfContent
 	text(callback: (text: PdfTextBuilder) => void): PdfContent
 	graphics(callback: (graphics: PdfGraphicsBuilder) => void): PdfContent
 	page(options: PdfPageOptions): PdfPage
@@ -219,6 +241,11 @@ export function createPdfDocument(
 	return new DocumentBuilder(options)
 }
 
+/** Internal semantic view shared by document backends. */
+export function builderSource(builder: PdfDocumentBuilder) {
+	return DocumentBuilder.source(builder)
+}
+
 class DocumentBuilder implements PdfDocumentBuilder {
 	readonly #owner = Symbol("PdfDocumentBuilder")
 	readonly #groups: PdfOptionalContentGroup[] = []
@@ -266,16 +293,14 @@ class DocumentBuilder implements PdfDocumentBuilder {
 	}
 
 	transform(
-		matrix: readonly [number, number, number, number, number, number],
+		matrix: PdfMatrix | PdfTransformOptions,
 		content: readonly PdfContent[],
 	): PdfContent {
-		if (matrix.length !== 6 || matrix.some((value) => !Number.isFinite(value)))
-			throw new TypeError("Content matrix must contain six finite numbers")
 		return createContainerContent({
 			owner: this.#owner,
 			kind: "transform",
 			content,
-			matrix: Object.freeze([...matrix]) as typeof matrix,
+			matrix: transformMatrix(matrix),
 		})
 	}
 
@@ -380,8 +405,27 @@ class DocumentBuilder implements PdfDocumentBuilder {
 		return createCmykImageHandle(this.#owner, data)
 	}
 
-	text(callback: (text: PdfTextBuilder) => void): PdfContent {
-		return createTextContent(this.#owner, callback)
+	group({ name, content }: PdfGroupOptions): PdfContent {
+		return createContainerContent({
+			kind: "group",
+			owner: this.#owner,
+			content,
+			...itemName(name),
+		})
+	}
+	path(options: PdfPathOptions): PdfContent {
+		return pathContent(this.#owner, options)
+	}
+	rectangle(options: PdfRectangleOptions): PdfContent {
+		return rectangleContent(this.#owner, options)
+	}
+	placeImage(options: PdfImagePlacement): PdfContent {
+		return imageContent(this.#owner, options)
+	}
+	text(input: PdfTextOptions | ((text: PdfTextBuilder) => void)): PdfContent {
+		if (typeof input === "object" && input !== null)
+			return textContent(this.#owner, input)
+		return createTextContent(this.#owner, input)
 	}
 
 	graphics(callback: (graphics: PdfGraphicsBuilder) => void): PdfContent {
@@ -444,9 +488,26 @@ class DocumentBuilder implements PdfDocumentBuilder {
 		return this
 	}
 
-	compile(): PdfDocument {
+	static source(builder: PdfDocumentBuilder) {
+		return builder instanceof DocumentBuilder ? builder.#source() : undefined
+	}
+	#source() {
 		const { diagnostics, pages: records } = this.#inspectSource()
 		throwForPdfErrors(diagnostics)
+		const layers = planPageLayers(
+			this.#owner,
+			records,
+			this.#groups,
+			this.#optionalConfiguration,
+		)
+		return {
+			pages: records,
+			layers,
+			baseState: this.#optionalConfiguration.baseState,
+		}
+	}
+	compile(): PdfDocument {
+		const { layers } = this.#source()
 		const rootChildren = this.#rootChildren
 		if (rootChildren === undefined) {
 			throw new Error("Unreachable: source validation requires a page tree")
@@ -455,12 +516,6 @@ class DocumentBuilder implements PdfDocumentBuilder {
 		const objects = createPdfObjectBuilder()
 		const catalog = objects.reserve<PdfCatalogDictionary>()
 		const groupReferences = new Map<PdfOptionalContentGroup, PdfReference>()
-		const layers = planPageLayers(
-			this.#owner,
-			records,
-			this.#groups,
-			this.#optionalConfiguration,
-		)
 		for (const group of layers.groups) {
 			const record = getOptionalContentGroup(group, this.#owner)
 			groupReferences.set(

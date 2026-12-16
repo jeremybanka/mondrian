@@ -1,29 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { PdfRgbColor } from "../color.ts"
 
-export type ArtworkPoint = readonly [x: number, y: number]
-
-/** Absolute coordinates in points from the bottom left of the owning artboard. */
-export interface ArtworkAnchor {
-	readonly at: ArtworkPoint
-	readonly incoming?: ArtworkPoint
-	readonly outgoing?: ArtworkPoint
-}
-
-export interface ArtworkContour {
-	readonly points: readonly ArtworkAnchor[]
-	readonly closed: boolean
-}
-
-interface Stroke {
-	readonly color: PdfRgbColor
-	readonly width: number
-	readonly cap?: "butt" | "round" | "square"
-}
-
-type Paint =
-	| { readonly fill: PdfRgbColor; readonly stroke?: Stroke }
-	| { readonly fill?: PdfRgbColor; readonly stroke: Stroke }
+import type {
+	PdfPoint,
+	PdfPathAnchor,
+	PdfContour,
+	PdfPaint,
+} from "../authoring.ts"
+export type ArtworkPoint = PdfPoint
+export type ArtworkAnchor = PdfPathAnchor
+export type ArtworkContour = PdfContour
+type Paint = PdfPaint<PdfRgbColor> & { readonly paintState?: never }
 
 type Flow =
 	| { readonly flow: "fixed"; readonly fitFallback?: never }

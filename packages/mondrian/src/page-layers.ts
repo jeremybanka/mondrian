@@ -77,7 +77,7 @@ export function orderLayers<T extends { above: ReadonlySet<T> }>(
 	return result
 }
 
-interface Layer {
+export interface Layer {
 	group: PdfOptionalContentGroup
 	visible: boolean | undefined
 	above: Set<Layer>

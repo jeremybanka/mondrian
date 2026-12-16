@@ -1,6 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
 
 export type {
+	PdfContour,
+	PdfGroupOptions,
+	PdfImagePlacement,
+	PdfMatrix,
+	PdfPaint,
+	PdfPathAnchor,
+	PdfPathOptions,
+	PdfPoint,
+	PdfRectangleOptions,
+	PdfStroke,
+	PdfTextFrame,
+	PdfTextOptions,
+	PdfTextStyle,
+	PdfTransformOptions,
+} from "./authoring.ts"
+export type {
 	PdfGraphicsBuilder,
 	PdfContent,
 	PdfFont,

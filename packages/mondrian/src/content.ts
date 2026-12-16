@@ -252,12 +252,17 @@ type JpegMetadata = Pick<
 >
 
 interface PdfTextContentRecord {
+	readonly authored?: {
+		readonly name?: string
+		readonly frame?: import("./authoring.ts").PdfTextFrame
+	}
 	readonly owner: symbol
 	readonly kind: "text"
 	readonly operations: readonly PdfTextOperation[]
 }
 
 interface PdfGraphicsContentRecord {
+	readonly name?: string
 	readonly owner: symbol
 	readonly kind: "graphics"
 	readonly operations: readonly PdfGraphicsOperation[]
@@ -267,6 +272,7 @@ export type PdfContainerContentRecord = {
 	readonly owner: symbol
 	readonly content: readonly PdfContent[]
 } & (
+	| { readonly kind: "group"; readonly name?: string }
 	| {
 			readonly kind: "optional-content"
 			readonly group: import("./optional-content.ts").PdfOptionalContentGroup
@@ -821,6 +827,7 @@ function validateScanHeader(
 export function createTextContent(
 	owner: symbol,
 	callback: (text: PdfTextBuilder) => void,
+	authored?: PdfTextContentRecord["authored"],
 ): PdfContent {
 	assertOwner(owner)
 	if (typeof callback !== "function") {
@@ -961,6 +968,7 @@ export function createTextContent(
 		Object.freeze({
 			owner,
 			kind: "text",
+			...(authored && { authored: Object.freeze(authored) }),
 			operations: Object.freeze([...operations]),
 		}),
 	)
@@ -969,6 +977,7 @@ export function createTextContent(
 export function createGraphicsContent(
 	owner: symbol,
 	callback: (graphics: PdfGraphicsBuilder) => void,
+	options?: { readonly name?: string },
 ): PdfContent {
 	assertOwner(owner)
 	if (typeof callback !== "function") {
@@ -1140,6 +1149,7 @@ export function createGraphicsContent(
 		Object.freeze({
 			owner,
 			kind: "graphics",
+			...options,
 			operations: Object.freeze([...operations]),
 		}),
 	)

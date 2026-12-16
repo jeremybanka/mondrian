@@ -94,6 +94,8 @@ The historical failures also passed automated PDF rendering and native decompres
 
 ## PDF-to-artwork bridge checks
 
+Direct conversion of a live builder retains object names, nested groups and supplied frames. The installed-package test checks a named single-line area frame and its conversion to a point label after ordinary PDF serialization and parsing. The declarative garden regression compares the grouped, rotated drawing and its flattened PDF proof at 96 dpi. These are automated checks. The new builder route has no separate Illustrator desktop result.
+
 M82 and M83 are additional proofs awaiting desktop checks. Run `node packages/mondrian/examples/illustrator-from-pdf.ts` with an existing output directory after building. The automated checks compare the public pages with PDFium at 96 dpi. They also inspect native records and exercise the script against a simulated Illustrator document.
 
 - **M82-bridged-garden** starts with the public layered Helvetica proof, passes it through serialization and parsing, and supplies the known paragraph dimensions to `artworkFromPdf`. Its regenerated page matches the reviewed Coastal Garden page pixel for pixel. Check the three layer names, four point labels and one reflowing paragraph in Illustrator. Item names are generated because the public input has no item names.

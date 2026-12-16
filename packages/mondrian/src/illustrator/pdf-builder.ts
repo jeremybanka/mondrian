@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: MPL-2.0
+import { itemName } from "../authoring.ts"
+import { rgb, type PdfColor } from "../color.ts"
+import { getContentRecord, getFontRecord, type PdfContent } from "../content.ts"
+import type { PdfOptionalContentGroup } from "../optional-content.ts"
+import type { ArtworkDocument, ArtworkItem } from "./artwork.ts"
+import { initialState, formClip, mappedFont } from "./pdf-operators.ts"
+import { PdfPath, point, concat, type Matrix } from "./pdf-path.ts"
+import { PdfText, type PdfArtworkOptions } from "./pdf-text.ts"
+
+interface Context {
+	board: ArtworkDocument["artboards"][number]
+	artboard: number
+	matrix: Matrix
+	options: PdfArtworkOptions
+	emit: (item: ArtworkItem, layer?: PdfOptionalContentGroup) => void
+}
+
+function color(input: PdfColor) {
+	switch (input.space) {
+		case "DeviceGray": {
+			const [g] = input.components
+			return rgb(g, g, g)
+		}
+		case "DeviceRGB":
+			return input
+		case "DeviceCMYK":
+			throw new TypeError("CMYK requires a color conversion policy")
+		case "Separation":
+			throw new TypeError("Unsupported spot ink")
+	}
+}
+
+// Containers scope the CTM and text layout. Only legacy text callbacks
+// carry layout between siblings. Each fragment scopes its own paint.
+export function drawBuilder(
+	ctx: Context,
+	content: readonly PdfContent[],
+	layer?: PdfOptionalContentGroup,
+	leading = 0,
+	forms = 0,
+	depth = 0,
+) {
+	if (depth > 256) throw new RangeError("Content nesting limit exceeded")
+	for (const handle of content) {
+		const record = getContentRecord(handle)
+		if (record.kind === "optional-content") {
+			if (layer && layer !== record.group)
+				throw new TypeError("Unsupported optional content membership")
+			drawBuilder(ctx, record.content, record.group, leading, forms, depth + 1)
+			continue
+		}
+		if (record.kind === "group") {
+			const items: ArtworkItem[] = []
+			drawBuilder(
+				{
+					...ctx,
+					emit(item, childLayer) {
+						if (layer !== childLayer)
+							throw new TypeError("An artwork group cannot span layers")
+						items.push(item)
+					},
+				},
+				record.content,
+				layer,
+				leading,
+				forms,
+				depth + 1,
+			)
+			ctx.emit({ kind: "group", items, ...itemName(record.name) }, layer)
+			continue
+		}
+		if (record.kind === "transform" || record.kind === "form") {
+			const matrix = concat(ctx.matrix, record.matrix)
+			if (record.kind === "transform")
+				drawBuilder(
+					{ ...ctx, matrix },
+					record.content,
+					layer,
+					leading,
+					forms,
+					depth + 1,
+				)
+			else {
+				if (forms >= 32) throw new RangeError("Form nesting limit exceeded")
+				const check = formClip(ctx.board, matrix, record.bbox)
+				drawBuilder(
+					{
+						...ctx,
+						matrix,
+						emit(item, childLayer) {
+							check(item)
+							ctx.emit(item, childLayer)
+						},
+					},
+					record.content,
+					layer,
+					leading,
+					forms + 1,
+					depth + 1,
+				)
+			}
+			continue
+		}
+		const state = initialState(ctx.matrix)
+		const authored = record.kind === "text" ? record.authored : undefined
+		if (!authored) state.leading = leading
+		const name = itemName(record.kind === "text" ? authored?.name : record.name)
+		let path = new PdfPath()
+		const text = new PdfText()
+		for (const op of record.operations) {
+			switch (op.op) {
+				case "fillColor":
+					state.fill = color(op.color)
+					break
+				case "strokeColor":
+					state.stroke = color(op.color)
+					break
+				case "paintState":
+					if (op.state.fillOverprint || op.state.strokeOverprint)
+						throw new TypeError(
+							"Unsupported graphics state " +
+								(op.state.fillOverprint ? "/op" : "/OP"),
+						)
+					break
+				case "lineWidth":
+					state.width = op.width
+					break
+				case "lineCap":
+					state.cap = op.cap
+					break
+				case "concatMatrix":
+					state.matrix = concat(state.matrix, [
+						op.a,
+						op.b,
+						op.c,
+						op.d,
+						op.e,
+						op.f,
+					])
+					break
+				case "moveTo":
+					path.move(point(state.matrix, op.x, op.y))
+					break
+				case "lineTo":
+					path.line(point(state.matrix, op.x, op.y))
+					break
+				case "curveTo": {
+					const at = (i: number) =>
+						point(state.matrix, op.points[i]!, op.points[i + 1]!)
+					path.line(at(4), at(0), at(2))
+					break
+				}
+				case "rectangle":
+					path.rect(state.matrix, op.x, op.y, op.width, op.height)
+					break
+				case "closePath":
+					path.close()
+					break
+				case "fill":
+				case "stroke":
+				case "fillAndStroke":
+					ctx.emit(
+						{
+							...path.paint(
+								state,
+								op.op !== "stroke",
+								op.op !== "fill",
+								op.op !== "stroke" && op.rule === "evenodd",
+							),
+							...name,
+						},
+						layer,
+					)
+					path = new PdfPath()
+					break
+				case "drawImage":
+					throw new TypeError("Images are unsupported in artwork")
+				case "font": {
+					const face = getFontRecord(op.font).baseFont
+					if (face === "Symbol" || face === "ZapfDingbats")
+						throw new TypeError("Expected a simple WinAnsi font")
+					state.font = mappedFont(face, ctx.options)
+					state.size = op.size
+					break
+				}
+				case "leading":
+					state.leading = op.value
+					break
+				case "moveText":
+					text.move(op.x, op.y)
+					break
+				case "setTextMatrix":
+					text.position([op.a, op.b, op.c, op.d, op.e, op.f])
+					break
+				case "nextLine":
+					text.move(0, -state.leading, true)
+					break
+				case "show":
+					text.show(op.text.bytes, state)
+					break
+				case "characterSpacing":
+				case "wordSpacing":
+				case "rise":
+				case "horizontalScale":
+				case "renderingMode":
+					if (
+						op.op === "renderingMode"
+							? op.mode !== 0
+							: op.value !== (op.op === "horizontalScale" ? 100 : 0)
+					)
+						throw new TypeError(
+							"Unsupported text spacing, rise, scale or rendering mode",
+						)
+					break
+			}
+		}
+		if (path.points.length) throw new TypeError("Unfinished path")
+		if (record.kind === "text") {
+			if (!authored) leading = state.leading
+			const frame = authored?.frame
+			const scale = ctx.matrix[0]
+			const options = frame
+				? {
+						areaText: () => ({
+							width: frame.width * scale,
+							height: frame.height * scale,
+							firstBaseline: frame.firstBaseline * scale,
+							flow: frame.flow,
+						}),
+					}
+				: ctx.options
+			text.finish(ctx.board, ctx.artboard, options, (item) =>
+				ctx.emit({ ...item, ...name }, layer),
+			)
+		}
+	}
+	return leading
+}

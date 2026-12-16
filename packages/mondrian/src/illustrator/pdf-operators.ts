@@ -18,6 +18,7 @@ import {
 	point,
 	PdfPath,
 	type Matrix,
+	type Box,
 	type PaintState,
 } from "./pdf-path.ts"
 import { PdfText, type PdfArtworkOptions, type TextState } from "./pdf-text.ts"
@@ -76,7 +77,10 @@ function fontName(ctx: Context, font: Value) {
 		)
 	const name = pdfValueName(ctx.field(font, "BaseFont"))
 	if (!name) throw new TypeError("Missing BaseFont")
-	const fonts = ctx.options.fonts
+	return mappedFont(name, ctx.options)
+}
+export function mappedFont(name: string, options: PdfArtworkOptions) {
+	const fonts = options.fonts
 	if (fonts && Object.hasOwn(fonts, name)) return fonts[name]!
 	if (/^[A-Z]{6}\+/u.test(name))
 		throw new TypeError("Map the subset font " + name + " to an installed face")
@@ -133,14 +137,35 @@ function drawForm(
 	if (!isKind(box, "array") || box.items.length !== 4)
 		throw new TypeError("Expected a Form BBox")
 	const n = (i: number) => numeric(ctx.resolve(box.items[i]))
+	const check = formClip(ctx.board, matrix, [n(0), n(1), n(2), n(3)])
+	function emit(item: ArtworkItem, layer?: PdfDictionary) {
+		check(item)
+		ctx.emit(item, layer)
+	}
+	drawContent(
+		{ ...ctx, emit },
+		ctx.operations([form]),
+		local,
+		matrix,
+		state,
+		group,
+		depth + 1,
+	)
+}
+
+export function formClip(
+	board: Context["board"],
+	matrix: Matrix,
+	[x, y, right, top]: Box,
+) {
 	const boundary = new PdfPath()
-	boundary.rect(matrix, n(0), n(1), n(2) - n(0), n(3) - n(1))
+	boundary.rect(matrix, x, y, right - x, top - y)
 	if (!boundary.rectangle)
 		throw new TypeError("Unsupported transformed Form clip")
 	const [l, b, r, t] = boundary.rectangle
-	function emit(item: ArtworkItem, layer?: PdfDictionary) {
-		if (l <= 0 && b <= 0 && r >= ctx.board.width && t >= ctx.board.height)
-			return ctx.emit(item, layer)
+	return function check(item: ArtworkItem): void {
+		if (l <= 0 && b <= 0 && r >= board.width && t >= board.height) return
+		if (item.kind === "group") return item.items.forEach(check)
 		if (item.kind !== "path" && item.kind !== "rectangle")
 			throw new TypeError("Cannot verify text against Form clipping")
 		const margin =
@@ -160,19 +185,8 @@ function drawForm(
 						),
 					)
 		if (!safe) throw new TypeError("Cannot rule out Form clipping")
-		ctx.emit(item, layer)
 	}
-	drawContent(
-		{ ...ctx, emit },
-		ctx.operations([form]),
-		local,
-		matrix,
-		state,
-		group,
-		depth + 1,
-	)
 }
-
 const arities: Record<string, number> = {
 	q: 0,
 	Q: 0,
@@ -228,6 +242,20 @@ const arities: Record<string, number> = {
 	Tr: 1,
 }
 
+export function initialState(matrix: Matrix): State {
+	return {
+		matrix,
+		fill: rgb(0, 0, 0),
+		stroke: rgb(0, 0, 0),
+		width: 1,
+		cap: "butt",
+		join: 0,
+		miter: 10,
+		dashed: false,
+		size: 0,
+		leading: 0,
+	}
+}
 export function drawContent(
 	ctx: Context,
 	ops: readonly PdfContentOperation[],
@@ -239,20 +267,7 @@ export function drawContent(
 ) {
 	const stack: State[] = []
 	const marked: (PdfDictionary | undefined)[] = []
-	let state: State = inherited
-		? { ...inherited, matrix }
-		: {
-				matrix,
-				fill: rgb(0, 0, 0),
-				stroke: rgb(0, 0, 0),
-				width: 1,
-				cap: "butt",
-				join: 0,
-				miter: 10,
-				dashed: false,
-				size: 0,
-				leading: 0,
-			}
+	let state: State = inherited ? { ...inherited, matrix } : initialState(matrix)
 	let path = new PdfPath()
 	let text: PdfText | undefined
 	let clip = false

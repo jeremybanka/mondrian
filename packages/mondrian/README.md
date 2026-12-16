@@ -82,26 +82,57 @@ await writeFile("hello.pdf", pdf.serialize())
 List layers from back to front. Mondrian registers the PDF optional content groups, binds page resources and puts the frontmost layer at the top of the viewer’s Layers panel. Layers require PDF 1.5 or later.
 
 ```ts
-import { createPdfDocument, rectangle } from "mondrian.pdf"
+import {
+	createPdfDocument,
+	rectangle,
+	rgb,
+	type PdfTextStyle,
+} from "mondrian.pdf"
 
 const pdf = createPdfDocument()
-const font = pdf.standardFont("Helvetica")
-const paper = pdf.graphics((g) =>
-	g.rgbFill(0.98, 0.96, 0.9).rectangle(0, 0, 360, 160).fill(),
-)
-const title = pdf.text((t) =>
-	t.font(font, 28).moveText(24, 90).show("Coastal garden"),
-)
-const guide = pdf.graphics((g) =>
-	g.rgbStroke(0, 0.5, 1).moveTo(24, 90).lineTo(336, 90).stroke(),
-)
+const style: PdfTextStyle = {
+	font: pdf.standardFont("Helvetica"),
+	size: 14,
+	fill: rgb(0.03, 0.29, 0.25),
+}
+const paper = pdf.rectangle({
+	name: "Background",
+	at: [0, 0],
+	width: 360,
+	height: 160,
+	fill: rgb(1, 0.96, 0.85),
+})
+const title = pdf.text({
+	...style,
+	name: "Title",
+	at: [24, 110],
+	size: 28,
+	text: "Coastal garden",
+})
+const advice = pdf.text({
+	...style,
+	name: "Advice",
+	at: [24, 75],
+	lines: [
+		"Plant in the shelter of a hedge.",
+		"Leave room for sea thrift to spread.",
+	],
+	leading: 20,
+	frame: { width: 312, height: 60, firstBaseline: 14, flow: "reflow" },
+})
+const guide = pdf.path({
+	name: "Baseline",
+	closed: false,
+	points: [{ at: [24, 110] }, { at: [336, 110] }],
+	stroke: { color: rgb(0, 0.5, 1), width: 1 },
+})
 
 pdf.setPages(
 	pdf.page({
 		mediaBox: rectangle(0, 0, 360, 160),
 		layers: [
 			{ name: "Paper", content: [paper] },
-			{ name: "Typography", content: [title] },
+			{ name: "Typography", content: [title, advice] },
 			{ name: "Guides", visible: false, content: [guide] },
 		],
 	}),
@@ -113,6 +144,15 @@ Each `PdfPageLayer` has a name, a content array and optional initial visibility.
 Matching names across pages share one toggle. Specify visibility once or repeat the same value. Layers default to visible. Names must be unique within a page, and the relative order of shared layers must be consistent across pages. Only pages included in `setPages()` contribute layers.
 
 For independent groups with the same display name, processing steps or explicit proof selection by handle, use `optionalContentGroup()` and `optionalContent()`. These groups remain independent of declarative layers. When both APIs are used, the viewer lists declarative layers above the explicitly configured groups.
+
+### Compose reusable content
+
+Coordinates are points from the lower left. The standalone `rectangle(xMin, yMin, xMax, yMax)` describes page bounds. The builder method `pdf.rectangle({ at, width, height, ... })` paints a shape.
+
+- Use `pdf.text({ ...style, at, text })` for a label or supply `lines` and positive `leading` for explicit lines. The first baseline starts at `at`. The optional `frame` records editing intent. Mondrian checks that the baselines fit. It draws the supplied lines without measuring, wrapping or clipping them. An editor can recompose a `"reflow"` frame or keep hard returns with `"fixed"`.
+- Share a `PdfTextStyle` or `PdfPaint` by spreading it into several descriptions. Shapes take a fill, a stroke or both. PDF supports gray, RGB, CMYK, spot inks and explicit `paintState`. For curves, give anchors absolute `incoming` and `outgoing` control points. Add `subpaths` and choose `fillRule: "evenodd"` for holes independent of winding.
+- Use `pdf.group({ name: "Heading", content: [title, advice] })` for a logical group with scoped graphics state. Use `pdf.form` when you need a reusable PDF XObject with a bounding box. Place an image from the same builder with `pdf.placeImage({ image, at: [24, 24], width: 96, height: 64 })`.
+- `pdf.transform({ translate: [24, 30], rotate: 30, scale: 2 }, [guide])` scales first, rotates counterclockwise in degrees about the local origin, then translates. Scale can also be an `[x, y]` pair. Six-number matrices and the existing text and graphics callbacks remain available.
 
 ## Create editable Illustrator artwork
 
@@ -171,7 +211,9 @@ await writeFile("garden-editable.pdf", serializePdf(editable))
 
 ### Convert a Mondrian PDF to artwork
 
-Pass a document builder, its compiled `PdfDocument`, or the result of `parsePdf(bytes)` to `artworkFromPdf`. It reads public PDF page content and returns an ordinary `ArtworkDocument` that you can inspect, edit and export. It leaves the input alone and ignores private Illustrator data.
+Pass the live Mondrian builder to `artworkFromPdf(pdf)` to keep object names, group hierarchy and exact text frames, including one-line paragraphs. This route reads the builder directly. Explicit frame geometry takes precedence over the `areaText` callback. Groups must stay within one layer. The script exporter supports groups and hidden layers. For the experimental editable PDF, keep the layers visible and the items flat.
+
+Passing `pdf.compile()` or `parsePdf(bytes)` reads public PDF page content. Ordinary PDF output contains the visible drawing and optional-content layers. It omits the builder’s editing hints. Both routes return an ordinary `ArtworkDocument` and ignore private Illustrator data.
 
 ```ts
 import { readFile, writeFile } from "node:fs/promises"
@@ -195,7 +237,7 @@ await writeFile("from-pdf.pdf", serializePdf(compileIllustratorPdf(artwork)))
 
 The example supplies the known dimensions of a paragraph. PDF records glyph positions but usually omits the original frame and the distinction between hard and soft breaks. Without a callback, compatible lines advanced with `nextLine()` inside one text object become a reflowing frame extending to the right edge of the artboard. Its top sits one font size above the first baseline and its bottom a quarter of a font size below the last. Independently positioned labels and separate text objects stay separate. The callback receives each candidate, including single lines, and can return a frame or `null` for point labels. Check the result for overflow and unintended rewrapping.
 
-- Each page becomes an artboard in points. The bridge applies page origins, rotations, user units and content transforms. PDF optional content groups supply layer names and initial visibility. Paint order takes precedence over panel order. Unlayered artwork gets generated layers. Page names, object names, group hierarchy, embedded fonts, metadata and output profiles are not recovered.
+- Each page becomes an artboard in points. The bridge applies page origins, rotations, user units and content transforms. PDF optional content groups supply layer names and initial visibility. Paint order takes precedence over panel order. Unlayered artwork gets generated layers. The public PDF reader cannot recover object names or logical groups. Both routes generate artboard names and omit embedded fonts, metadata and output profiles.
 - The bridge reads RGB and gray paint, solid strokes, rectangles, straight and cubic paths, compound contours, simple Form XObjects and upright WinAnsi text. Gray maps to equal RGB channels. Helvetica maps to `ArialMT` by default. Use `fonts` to map PDF BaseFont names to installed Illustrator PostScript names. Text converted to outlines remains paths.
 - Conversion throws on unsupported painting operations, with the page, operator and decoded offset when available. Examples include images, CMYK and spot inks, overprinting, transparency, clipping that affects the page, dashes, nonuniform strokes, positioned glyphs, custom character maps and conflicting layer orders. Form instances are expanded only when their clipping can be ruled out. The output format still has its own restrictions. For example, a multi-page document can go to JSX, while the editable PDF writer requires one artboard.
 

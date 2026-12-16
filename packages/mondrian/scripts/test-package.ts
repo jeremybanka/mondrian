@@ -134,6 +134,18 @@ const bytes = pdf.serialize()
 assert.equal(inspectPdf(parsePdf(bytes)).pages.length, 1)
 assert.deepEqual(artworkFromPdf(pdf), artworkFromPdf(parsePdf(bytes)))
 assert.equal(inspectPdf(compileIllustratorPdf(artworkFromPdf(pdf))).pages.length, 1)
+const label = pdf.text({
+  name: "Title", at: [5, 60], lines: ["Coastal garden"], leading: 12,
+  font: pdf.standardFont("Helvetica"), size: 9,
+  frame: { width: 84, height: 22, firstBaseline: 10, flow: "reflow" },
+})
+pdf.setPages(pdf.page({mediaBox: rectangle(0,0,100,100), content: [pdf.group({name: "Notes", content: [label]})]}))
+const group = artworkFromPdf(pdf).layers[0].items[0]
+assert.equal(group.name, "Notes")
+assert.equal(group.items[0].name, "Title")
+assert.equal(group.items[0].kind, "areaText")
+assert.equal(group.items[0].width, 84)
+assert.equal(artworkFromPdf(parsePdf(pdf.serialize())).layers[0].items[0].kind, "pointText")
 const response = await fetch(new URL("api/inspect", process.argv[2]), {
   method: "POST", headers: { "Content-Type": "application/pdf" }, body: bytes,
 })

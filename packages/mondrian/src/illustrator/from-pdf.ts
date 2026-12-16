@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { throwForPdfErrors } from "../diagnostics.ts"
 import { dictionaryValue } from "../dictionary-lookup.ts"
-import type { PdfDocumentBuilder } from "../document-builder.ts"
+import { builderSource, type PdfDocumentBuilder } from "../document-builder.ts"
 import {
 	createPdfResolver,
 	inspectPdfContent,
@@ -24,6 +24,8 @@ import {
 	type ArtworkItem,
 	type ArtworkLayer,
 } from "./artwork.ts"
+import { drawBuilder } from "./pdf-builder.ts"
+import { getOptionalContentGroup } from "../optional-content.ts"
 import { drawContent } from "./pdf-operators.ts"
 import { concat, type Matrix } from "./pdf-path.ts"
 import type { PdfArtworkOptions } from "./pdf-text.ts"
@@ -55,20 +57,14 @@ interface Layer {
 	above: Set<Layer>
 }
 
-/** Read the public page descriptions of a compiled/parsed PDF or a Mondrian builder. */
+/** Read semantic builder content or the public page descriptions of a compiled/parsed PDF. */
 export function artworkFromPdf(
 	source: PdfDocument | PdfDocumentBuilder,
 	options: PdfArtworkOptions = {},
 ): ArtworkDocument {
-	const doc = "compile" in source ? source.compile() : source
-	throwForPdfErrors(validatePdf(doc))
-	const resolve = createPdfResolver(doc)
-	const catalog = dictionary(resolve(doc.root))
-	const field = (v: PdfDictionary | PdfStream | undefined, key: string) =>
-		resolve(dictionaryValue(v, key))
 	const artboards: Board[] = []
 	const layers: Layer[] = []
-	const byGroup = new Map<PdfDictionary, Layer>()
+	const byGroup = new Map<object, Layer>()
 	function add(name: string, visible = true) {
 		const layer: Layer = {
 			name,
@@ -76,9 +72,113 @@ export function artworkFromPdf(
 			items: [],
 			above: new Set(),
 		}
+		usedNames.add(name)
 		layers.push(layer)
 		return layer
 	}
+	const usedNames = new Set<string>()
+	let serial = 0
+	function anonymousLayer() {
+		let name: string
+		do {
+			name = "Layer " + ++serial
+		} while (usedNames.has(name))
+		return add(name)
+	}
+	let shared: Layer | undefined
+	function beginPage(
+		[x, y, r, t]: readonly [number, number, number, number],
+		rotation: Value,
+		unit = 1,
+	) {
+		const matrices: Record<number, Matrix> = {
+			0: [1, 0, 0, 1, -x, -y],
+			90: [0, -1, 1, 0, -y, r],
+			180: [-1, 0, 0, -1, r, t],
+			270: [0, 1, -1, 0, t, -x],
+		}
+		const angle =
+			typeof rotation === "number" ? ((rotation % 360) + 360) % 360 : 0
+		const rotationMatrix = matrices[angle]
+		if (!rotationMatrix) throw new TypeError("Unsupported page rotation")
+		const matrix = concat([unit, 0, 0, unit, 0, 0], rotationMatrix)
+		const artboard = artboards.length
+		const board = {
+			name: "Page " + (artboard + 1),
+			width: unit * (angle % 180 ? t - y : r - x),
+			height: unit * (angle % 180 ? r - x : t - y),
+		}
+		artboards.push(board)
+		let previous: Layer | undefined
+		let plain: Layer | undefined
+		function emit(item: ArtworkItem, group?: object) {
+			// Anonymous runs between named layers have no cross-page identity.
+			if (group) plain = undefined
+			else
+				plain ??= byGroup.size
+					? anonymousLayer()
+					: (shared ??= anonymousLayer())
+			const layer = group ? byGroup.get(group) : plain
+			if (!layer) throw new TypeError("Unknown layer membership")
+			if (previous && previous !== layer) previous.above.add(layer)
+			layer.items.push({ ...item, artboard })
+			previous = layer
+		}
+		return { board, artboard, options, emit, matrix }
+	}
+	function finish() {
+		if (!layers.length) add("Layer 1")
+		const artwork = {
+			artboards,
+			layers: orderLayers(layers).map(({ name, visible, items }) => ({
+				name,
+				visible,
+				items,
+			})),
+		}
+		validateArtwork(artwork)
+		return artwork
+	}
+
+	const sourceView = "compile" in source ? builderSource(source) : undefined
+	if (sourceView) {
+		const { pages, layers: plan, baseState } = sourceView
+		const on = new Set(plan.on),
+			off = new Set(plan.off)
+		const ordered = new Set(plan.order)
+		for (const group of [
+			...plan.groups.filter((g) => !ordered.has(g)),
+			...plan.order.toReversed(),
+		]) {
+			const { name, processingStep } = getOptionalContentGroup(group)
+			if (processingStep)
+				throw new TypeError(
+					"Processing-step layers cannot be represented in artwork",
+				)
+			byGroup.set(
+				group,
+				add(name, on.has(group) || (baseState === "ON" && !off.has(group))),
+			)
+		}
+		for (const page of pages) {
+			const ctx = beginPage(page.mediaBox, page.rotation)
+			const leading = drawBuilder(ctx, page.content)
+			for (const layer of page.layers)
+				drawBuilder(
+					ctx,
+					layer.content,
+					plan.byName.get(layer.name)!.group,
+					leading,
+				)
+		}
+		return finish()
+	}
+	const doc = "compile" in source ? source.compile() : source
+	throwForPdfErrors(validatePdf(doc))
+	const resolve = createPdfResolver(doc)
+	const catalog = dictionary(resolve(doc.root))
+	const field = (v: PdfDictionary | PdfStream | undefined, key: string) =>
+		resolve(dictionaryValue(v, key))
 	const oc = field(catalog, "OCProperties")
 	if (oc) {
 		const groups = field(dictionary(oc), "OCGs")
@@ -133,16 +233,6 @@ export function artworkFromPdf(
 		remaining -= ops.length
 		return ops
 	}
-	const usedNames = new Set(layers.map((l) => l.name))
-	let serial = 0
-	function anonymousLayer() {
-		let name: string
-		do {
-			name = "Layer " + ++serial
-		} while (usedNames.has(name))
-		return add(name)
-	}
-	let shared: Layer | undefined
 	function page(
 		node: PdfDictionary,
 		media: Value,
@@ -173,49 +263,17 @@ export function artworkFromPdf(
 		const unit = field(node, "UserUnit") ?? 1
 		if (typeof unit !== "number" || unit <= 0)
 			throw new TypeError("Invalid page user unit")
-		const matrices: Record<number, Matrix> = {
-			0: [1, 0, 0, 1, -x, -y],
-			90: [0, -1, 1, 0, -y, r],
-			180: [-1, 0, 0, -1, r, t],
-			270: [0, 1, -1, 0, t, -x],
-		}
-		const angle =
-			typeof rotation === "number" ? ((rotation % 360) + 360) % 360 : 0
-		const rotationMatrix = matrices[angle]
-		if (!rotationMatrix) throw new TypeError("Unsupported page rotation")
-		const matrix = concat([unit, 0, 0, unit, 0, 0], rotationMatrix)
-		const artboard = artboards.length
-		const board = {
-			name: "Page " + (artboard + 1),
-			width: unit * (angle % 180 ? t - y : r - x),
-			height: unit * (angle % 180 ? r - x : t - y),
-		}
-		artboards.push(board)
+		const ctx = beginPage([x, y, r, t], rotation, unit)
 		const contents = field(node, "Contents")
 		if (!contents) return
-		let previous: Layer | undefined
-		let plain: Layer | undefined
-		function emit(item: ArtworkItem, group?: PdfDictionary) {
-			// Anonymous runs between named layers have no cross-page identity.
-			if (group) plain = undefined
-			else
-				plain ??= byGroup.size
-					? anonymousLayer()
-					: (shared ??= anonymousLayer())
-			const layer = group ? byGroup.get(group) : plain
-			if (!layer) throw new TypeError("Unknown layer membership")
-			if (previous && previous !== layer) previous.above.add(layer)
-			layer.items.push({ ...item, artboard })
-			previous = layer
-		}
 		const streams = isKind(contents, "array")
 			? contents.items.map(resolve)
 			: [contents]
 		drawContent(
-			{ board, artboard, options, emit, field, resolve, operations },
+			{ ...ctx, field, resolve, operations },
 			operations(streams),
 			resources ? dictionary(resources) : undefined,
-			matrix,
+			ctx.matrix,
 		)
 	}
 	function walk(
@@ -242,15 +300,5 @@ export function artworkFromPdf(
 			)
 	}
 	walk(dictionary(field(catalog, "Pages")), {}, 0)
-	if (!layers.length) add("Layer 1")
-	const artwork = {
-		artboards,
-		layers: orderLayers(layers).map(({ name, visible, items }) => ({
-			name,
-			visible,
-			items,
-		})),
-	}
-	validateArtwork(artwork)
-	return artwork
+	return finish()
 }

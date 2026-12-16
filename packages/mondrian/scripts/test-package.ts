@@ -1,3 +1,4 @@
+import { build } from "vite"
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
@@ -25,6 +26,8 @@ try {
 		["add", "--prefer-offline", "--ignore-scripts", archive],
 		{ cwd: consumer },
 	)
+	await checkBrowserBundle(consumer, false)
+	await checkBrowserBundle(consumer, true)
 	const installed = join(consumer, "node_modules", "mondrian.pdf")
 	const manifest = JSON.parse(
 		await readFile(join(installed, "package.json"), "utf8"),
@@ -115,10 +118,40 @@ try {
 import assert from "node:assert/strict"
 import { createPdfDocument, parsePdf, rectangle } from "mondrian.pdf"
 import { inspectPdf } from "mondrian.pdf/inspect"
+import { artworkFromPdf, compileArtworkPdf, compileIllustratorPdf, compileIllustratorPdfAsync, withIllustratorEditing, serializeIllustratorScript } from "mondrian.pdf/illustrator"
+const artwork = {
+  artboards: [{ name: "Proof", width: 100, height: 100 }],
+  layers: [{ name: "Paper", items: [] }],
+}
+assert.ok(serializeIllustratorScript(artwork).startsWith("#target illustrator"))
+assert.equal(inspectPdf(compileArtworkPdf(artwork)).pages.length, 1)
+assert.equal(inspectPdf(compileIllustratorPdf(artwork)).pages.length, 1)
+assert.deepEqual(await compileIllustratorPdfAsync(artwork), compileIllustratorPdf(artwork))
 const pdf = createPdfDocument()
-pdf.setPages(pdf.page({ mediaBox: rectangle(0, 0, 100, 100) }))
+const mark = pdf.graphics(g => g.rectangle(10, 10, 80, 80).fill())
+pdf.setPages(pdf.page({
+  mediaBox: rectangle(0, 0, 100, 100),
+  layers: [{ name: "Mark", content: [mark] }],
+}))
+assert.equal(artworkFromPdf(pdf).layers[0].name, "Mark")
 const bytes = pdf.serialize()
 assert.equal(inspectPdf(parsePdf(bytes)).pages.length, 1)
+assert.deepEqual(artworkFromPdf(pdf), artworkFromPdf(parsePdf(bytes)))
+assert.equal(inspectPdf(compileIllustratorPdf(artworkFromPdf(pdf))).pages.length, 1)
+assert.deepEqual(await withIllustratorEditing(pdf), await withIllustratorEditing(pdf.compile()))
+assert.equal(inspectPdf(await withIllustratorEditing(parsePdf(bytes))).pages.length, 1)
+const label = pdf.text({
+  name: "Title", at: [5, 60], lines: ["Coastal garden"], leading: 12,
+  font: pdf.standardFont("Helvetica"), size: 9,
+  frame: { width: 84, height: 22, firstBaseline: 10, flow: "reflow" },
+})
+pdf.setPages(pdf.page({mediaBox: rectangle(0,0,100,100), content: [pdf.group({name: "Notes", content: [label]})]}))
+const group = artworkFromPdf(pdf).layers[0].items[0]
+assert.equal(group.name, "Notes")
+assert.equal(group.items[0].name, "Title")
+assert.equal(group.items[0].kind, "areaText")
+assert.equal(group.items[0].width, 84)
+assert.equal(artworkFromPdf(parsePdf(pdf.serialize())).layers[0].items[0].kind, "pointText")
 const response = await fetch(new URL("api/inspect", process.argv[2]), {
   method: "POST", headers: { "Content-Type": "application/pdf" }, body: bytes,
 })
@@ -133,7 +166,7 @@ assert.equal((await fetch(new URL("api/inspect/" + id, process.argv[2]), { metho
 		)
 		await execFileAsync(process.execPath, [proof, url], { cwd: consumer })
 		process.stdout.write(
-			"Installed-package check passed: mondrian bin, bundled assets, direct routes, inspector API, and page rendering.\n",
+			"Installed-package check passed: browser bundles, lazy WASM, mondrian bin, bundled assets, direct routes, inspector API, and page rendering.\n",
 		)
 	} finally {
 		child.kill("SIGTERM")
@@ -141,4 +174,41 @@ assert.equal((await fetch(new URL("api/inspect/" + id, process.argv[2]), { metho
 	}
 } finally {
 	await rm(consumer, { recursive: true, force: true })
+}
+
+// Use the installed export conditions and production tree shaking. This
+// catches Node imports in browser code as well as accidental eager WASM.
+async function checkBrowserBundle(consumer: string, editable: boolean) {
+	const input = join(consumer, "web-consumer.ts")
+	await writeFile(
+		input,
+		`
+ import { createPdfDocument } from "mondrian.pdf"
+ import { artworkFromPdf, compileArtworkPdf, serializeIllustratorScript ${editable ? ", compileIllustratorPdfAsync, withIllustratorEditing" : ""} } from "mondrian.pdf/illustrator"
+ Object.assign(globalThis, { createPdfDocument, artworkFromPdf, compileArtworkPdf, serializeIllustratorScript ${editable ? ", compileIllustratorPdfAsync, withIllustratorEditing" : ""} })
+ `,
+	)
+	const result = await build({
+		root: consumer,
+		configFile: false,
+		logLevel: "silent",
+		build: { write: false, minify: false, rolldownOptions: { input } },
+	})
+	assert(!Array.isArray(result) && "output" in result)
+	const chunks = result.output.filter((chunk) => chunk.type === "chunk")
+	for (const chunk of chunks) {
+		assert.doesNotMatch(
+			chunk.code,
+			/\bBuffer\.|__vite-browser-external|node:(?:crypto|zlib)/u,
+		)
+	}
+	const codecs = chunks.filter((chunk) =>
+		chunk.moduleIds.some((id) => id.includes("@hpcc-js/wasm-zstd")),
+	)
+	assert.equal(codecs.length, editable ? 1 : 0)
+	if (editable) {
+		const codec = codecs[0]!
+		assert(codec.isDynamicEntry)
+		assert(!chunks.some((chunk) => chunk.imports.includes(codec.fileName)))
+	}
 }

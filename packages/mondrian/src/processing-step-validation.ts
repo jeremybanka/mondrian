@@ -21,7 +21,11 @@ export function assertStructuralContent(
 			assertStructuralContent(record.content, step)
 			continue
 		}
-		if (record.kind === "form" || record.kind === "transform") {
+		if (
+			record.kind === "form" ||
+			record.kind === "transform" ||
+			record.kind === "group"
+		) {
 			assertStructuralContent(record.content, step)
 			continue
 		}

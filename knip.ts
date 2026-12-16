@@ -23,6 +23,8 @@ export default {
 			entry: [
 				"bin/mondrian.ts!",
 				"src/index.ts!",
+				"src/illustrator.ts!",
+				"src/illustrator-browser.ts!",
 				"src/inspect.ts!",
 				"src/print.ts!",
 				"src/testing.ts!",

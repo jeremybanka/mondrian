@@ -47,7 +47,13 @@ export type StandardFontName =
 
 type PdfImageBitsPerComponent = 8
 
-export interface PdfTextBuilder extends PdfColorBuilder<PdfTextBuilder> {
+interface StrokeBuilder<T> {
+	lineWidth(width: number): T
+	lineCap(cap: "butt" | "round" | "square"): T
+}
+
+export interface PdfTextBuilder
+	extends PdfColorBuilder<PdfTextBuilder>, StrokeBuilder<PdfTextBuilder> {
 	/** PDF text rendering mode: 0 fill, 1 stroke, 2 both, 3 invisible. Clipping is unsupported. */
 	renderingMode(mode: 0 | 1 | 2 | 3): PdfTextBuilder
 	font(font: PdfFont, size: number): PdfTextBuilder
@@ -69,7 +75,10 @@ export interface PdfTextBuilder extends PdfColorBuilder<PdfTextBuilder> {
 	rise(value: number): PdfTextBuilder
 }
 
-export interface PdfGraphicsBuilder extends PdfColorBuilder<PdfGraphicsBuilder> {
+export interface PdfGraphicsBuilder
+	extends
+		PdfColorBuilder<PdfGraphicsBuilder>,
+		StrokeBuilder<PdfGraphicsBuilder> {
 	concatMatrix(
 		a: number,
 		b: number,
@@ -78,7 +87,14 @@ export interface PdfGraphicsBuilder extends PdfColorBuilder<PdfGraphicsBuilder> 
 		e: number,
 		f: number,
 	): PdfGraphicsBuilder
-	lineWidth(width: number): PdfGraphicsBuilder
+	curveTo(
+		x1: number,
+		y1: number,
+		x2: number,
+		y2: number,
+		x: number,
+		y: number,
+	): PdfGraphicsBuilder
 	moveTo(x: number, y: number): PdfGraphicsBuilder
 	lineTo(x: number, y: number): PdfGraphicsBuilder
 	rectangle(
@@ -89,8 +105,8 @@ export interface PdfGraphicsBuilder extends PdfColorBuilder<PdfGraphicsBuilder> 
 	): PdfGraphicsBuilder
 	closePath(): PdfGraphicsBuilder
 	stroke(): PdfGraphicsBuilder
-	fill(): PdfGraphicsBuilder
-	fillAndStroke(): PdfGraphicsBuilder
+	fill(rule?: "nonzero" | "evenodd"): PdfGraphicsBuilder
+	fillAndStroke(rule?: "nonzero" | "evenodd"): PdfGraphicsBuilder
 	drawImage(
 		image: PdfImage,
 		x: number,
@@ -100,7 +116,12 @@ export interface PdfGraphicsBuilder extends PdfColorBuilder<PdfGraphicsBuilder> 
 	): PdfGraphicsBuilder
 }
 
+type StrokeOperation =
+	| Readonly<{ op: "lineWidth"; width: number }>
+	| Readonly<{ op: "lineCap"; cap: "butt" | "round" | "square" }>
+
 export type PdfTextOperation =
+	| StrokeOperation
 	| PdfColorOperation
 	| Readonly<{ op: "renderingMode"; mode: 0 | 1 | 2 | 3 }>
 	| Readonly<{
@@ -152,6 +173,8 @@ export type PdfTextOperation =
 
 type PdfGraphicsOperation =
 	| PdfColorOperation
+	| StrokeOperation
+	| Readonly<{ op: "curveTo"; points: readonly number[] }>
 	| Readonly<{
 			op: "concatMatrix"
 			a: number
@@ -160,10 +183,6 @@ type PdfGraphicsOperation =
 			d: number
 			e: number
 			f: number
-	  }>
-	| Readonly<{
-			op: "lineWidth"
-			width: number
 	  }>
 	| Readonly<{
 			op: "moveTo"
@@ -190,9 +209,11 @@ type PdfGraphicsOperation =
 	  }>
 	| Readonly<{
 			op: "fill"
+			rule: "nonzero" | "evenodd"
 	  }>
 	| Readonly<{
 			op: "fillAndStroke"
+			rule: "nonzero" | "evenodd"
 	  }>
 	| Readonly<{
 			op: "drawImage"
@@ -239,12 +260,17 @@ type JpegMetadata = Pick<
 >
 
 interface PdfTextContentRecord {
+	readonly authored?: {
+		readonly name?: string
+		readonly frame?: import("./authoring.ts").PdfTextFrame
+	}
 	readonly owner: symbol
 	readonly kind: "text"
 	readonly operations: readonly PdfTextOperation[]
 }
 
 interface PdfGraphicsContentRecord {
+	readonly name?: string
 	readonly owner: symbol
 	readonly kind: "graphics"
 	readonly operations: readonly PdfGraphicsOperation[]
@@ -254,6 +280,7 @@ export type PdfContainerContentRecord = {
 	readonly owner: symbol
 	readonly content: readonly PdfContent[]
 } & (
+	| { readonly kind: "group"; readonly name?: string }
 	| {
 			readonly kind: "optional-content"
 			readonly group: import("./optional-content.ts").PdfOptionalContentGroup
@@ -452,7 +479,7 @@ export function createRgbImageHandle(
 	return image
 }
 
-function parseJpeg(bytes: Uint8Array): JpegMetadata {
+export function parseJpeg(bytes: Uint8Array): JpegMetadata {
 	if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
 		throw new TypeError("JPEG data must start with an SOI marker")
 	}
@@ -805,9 +832,35 @@ function validateScanHeader(
 	}
 }
 
+function strokeBuilder<T>(
+	use: () => void,
+	push: (op: StrokeOperation) => void,
+	current: () => T,
+): StrokeBuilder<T> {
+	return {
+		lineWidth(width: number): T {
+			use()
+			assertFinite(width, "PDF line width")
+			if (width < 0) {
+				throw new RangeError("PDF line width cannot be negative")
+			}
+
+			push(Object.freeze({ op: "lineWidth", width }))
+			return current()
+		},
+		lineCap(cap: "butt" | "round" | "square"): T {
+			use()
+			if (cap !== "butt" && cap !== "round" && cap !== "square")
+				throw new TypeError("Unknown PDF line cap")
+			push(Object.freeze({ op: "lineCap", cap }))
+			return current()
+		},
+	}
+}
 export function createTextContent(
 	owner: symbol,
 	callback: (text: PdfTextBuilder) => void,
+	authored?: PdfTextContentRecord["authored"],
 ): PdfContent {
 	assertOwner(owner)
 	if (typeof callback !== "function") {
@@ -826,6 +879,11 @@ export function createTextContent(
 	}
 
 	builder = Object.freeze({
+		...strokeBuilder(
+			use,
+			(op) => operations.push(op),
+			() => builder,
+		),
 		...colorBuilder(
 			use,
 			(operation) => operations.push(operation),
@@ -948,6 +1006,7 @@ export function createTextContent(
 		Object.freeze({
 			owner,
 			kind: "text",
+			...(authored && { authored: Object.freeze(authored) }),
 			operations: Object.freeze([...operations]),
 		}),
 	)
@@ -956,6 +1015,7 @@ export function createTextContent(
 export function createGraphicsContent(
 	owner: symbol,
 	callback: (graphics: PdfGraphicsBuilder) => void,
+	options?: { readonly name?: string },
 ): PdfContent {
 	assertOwner(owner)
 	if (typeof callback !== "function") {
@@ -974,6 +1034,11 @@ export function createGraphicsContent(
 	}
 
 	builder = Object.freeze({
+		...strokeBuilder(
+			use,
+			(op) => operations.push(op),
+			() => builder,
+		),
 		...colorBuilder(
 			use,
 			(operation) => operations.push(operation),
@@ -1002,14 +1067,18 @@ export function createGraphicsContent(
 			)
 			return builder
 		},
-		lineWidth(width: number): PdfGraphicsBuilder {
+		curveTo(
+			x1: number,
+			y1: number,
+			x2: number,
+			y2: number,
+			x: number,
+			y: number,
+		): PdfGraphicsBuilder {
 			use()
-			assertFinite(width, "PDF line width")
-			if (width < 0) {
-				throw new RangeError("PDF line width cannot be negative")
-			}
-
-			operations.push(Object.freeze({ op: "lineWidth", width }))
+			const points = Object.freeze([x1, y1, x2, y2, x, y])
+			assertFiniteNumbers("PDF cubic curve", ...points)
+			operations.push(Object.freeze({ op: "curveTo", points }))
 			return builder
 		},
 		moveTo(x: number, y: number): PdfGraphicsBuilder {
@@ -1053,14 +1122,20 @@ export function createGraphicsContent(
 			operations.push(Object.freeze({ op: "stroke" }))
 			return builder
 		},
-		fill(): PdfGraphicsBuilder {
+		fill(rule?: "nonzero" | "evenodd"): PdfGraphicsBuilder {
 			use()
-			operations.push(Object.freeze({ op: "fill" }))
+			if (rule !== undefined && rule !== "nonzero" && rule !== "evenodd")
+				throw new TypeError("Unknown PDF fill rule")
+			operations.push(Object.freeze({ op: "fill", rule: rule ?? "nonzero" }))
 			return builder
 		},
-		fillAndStroke(): PdfGraphicsBuilder {
+		fillAndStroke(rule?: "nonzero" | "evenodd"): PdfGraphicsBuilder {
 			use()
-			operations.push(Object.freeze({ op: "fillAndStroke" }))
+			if (rule !== undefined && rule !== "nonzero" && rule !== "evenodd")
+				throw new TypeError("Unknown PDF fill rule")
+			operations.push(
+				Object.freeze({ op: "fillAndStroke", rule: rule ?? "nonzero" }),
+			)
 			return builder
 		},
 		drawImage(
@@ -1100,6 +1175,7 @@ export function createGraphicsContent(
 		Object.freeze({
 			owner,
 			kind: "graphics",
+			...options,
 			operations: Object.freeze([...operations]),
 		}),
 	)

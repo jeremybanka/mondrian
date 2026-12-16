@@ -1,5 +1,25 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import {
+	transformMatrix,
+	itemName,
+	pathContent,
+	rectangleContent,
+	imageContent,
+	textContent,
+	type PdfGroupOptions,
+	type PdfImagePlacement,
+	type PdfMatrix,
+	type PdfPathOptions,
+	type PdfRectangleOptions,
+	type PdfTextOptions,
+	type PdfTransformOptions,
+} from "./authoring.ts"
+import {
+	copyPageLayers,
+	planPageLayers,
+	type PdfPageLayer,
+} from "./page-layers.ts"
 import { selectPdfOptionalContent } from "./optional-content-select.ts"
 import type {
 	PdfOptionalContentGroup,
@@ -103,7 +123,10 @@ export type PdfPageRotation = 0 | 90 | 180 | 270
 
 export interface PdfPageOptions {
 	readonly mediaBox: PdfRectangle
+	/** Ordinary content is painted first, underneath any layers. */
 	readonly content?: readonly PdfContent[]
+	/** Back to front. Matching names share one visibility toggle across pages. */
+	readonly layers?: readonly PdfPageLayer[]
 	readonly rotation?: PdfPageRotation
 }
 
@@ -130,7 +153,7 @@ export interface PdfDocumentBuilderOptions {
 export interface PdfDocumentBuilder {
 	/** A q/cm/Q content scope; reusable Form content keeps its XObject identity. */
 	transform(
-		matrix: readonly [number, number, number, number, number, number],
+		matrix: PdfMatrix | PdfTransformOptions,
 		content: readonly PdfContent[],
 	): PdfContent
 	optionalContentGroup(
@@ -152,6 +175,13 @@ export interface PdfDocumentBuilder {
 	jpeg(bytes: Uint8Array): PdfImage
 	image(data: PdfCmykImageData): PdfImage
 	rgbImage(data: PdfRgbImageData): PdfImage
+	/** Scope graphics state and preserve logical grouping for editable output. */
+	group(options: PdfGroupOptions): PdfContent
+	path(options: PdfPathOptions): PdfContent
+	rectangle(options: PdfRectangleOptions): PdfContent
+	placeImage(options: PdfImagePlacement): PdfContent
+	/** Draw a label or explicit reference lines at the supplied baseline. */
+	text(options: PdfTextOptions): PdfContent
 	text(callback: (text: PdfTextBuilder) => void): PdfContent
 	graphics(callback: (graphics: PdfGraphicsBuilder) => void): PdfContent
 	page(options: PdfPageOptions): PdfPage
@@ -165,6 +195,7 @@ export interface PdfDocumentBuilder {
 }
 
 interface PageRecord {
+	readonly layers: readonly PdfPageLayer[]
 	readonly owner: symbol
 	readonly mediaBox: PdfRectangle
 	readonly content: readonly PdfContent[]
@@ -208,6 +239,11 @@ export function createPdfDocument(
 	options: PdfDocumentBuilderOptions = {},
 ): PdfDocumentBuilder {
 	return new DocumentBuilder(options)
+}
+
+/** Internal semantic view shared by document backends. */
+export function builderSource(builder: PdfDocumentBuilder) {
+	return DocumentBuilder.source(builder)
 }
 
 class DocumentBuilder implements PdfDocumentBuilder {
@@ -257,16 +293,14 @@ class DocumentBuilder implements PdfDocumentBuilder {
 	}
 
 	transform(
-		matrix: readonly [number, number, number, number, number, number],
+		matrix: PdfMatrix | PdfTransformOptions,
 		content: readonly PdfContent[],
 	): PdfContent {
-		if (matrix.length !== 6 || matrix.some((value) => !Number.isFinite(value)))
-			throw new TypeError("Content matrix must contain six finite numbers")
 		return createContainerContent({
 			owner: this.#owner,
 			kind: "transform",
 			content,
-			matrix: Object.freeze([...matrix]) as typeof matrix,
+			matrix: transformMatrix(matrix),
 		})
 	}
 
@@ -371,8 +405,27 @@ class DocumentBuilder implements PdfDocumentBuilder {
 		return createCmykImageHandle(this.#owner, data)
 	}
 
-	text(callback: (text: PdfTextBuilder) => void): PdfContent {
-		return createTextContent(this.#owner, callback)
+	group({ name, content }: PdfGroupOptions): PdfContent {
+		return createContainerContent({
+			kind: "group",
+			owner: this.#owner,
+			content,
+			...itemName(name),
+		})
+	}
+	path(options: PdfPathOptions): PdfContent {
+		return pathContent(this.#owner, options)
+	}
+	rectangle(options: PdfRectangleOptions): PdfContent {
+		return rectangleContent(this.#owner, options)
+	}
+	placeImage(options: PdfImagePlacement): PdfContent {
+		return imageContent(this.#owner, options)
+	}
+	text(input: PdfTextOptions | ((text: PdfTextBuilder) => void)): PdfContent {
+		if (typeof input === "object" && input !== null)
+			return textContent(this.#owner, input)
+		return createTextContent(this.#owner, input)
 	}
 
 	graphics(callback: (graphics: PdfGraphicsBuilder) => void): PdfContent {
@@ -392,6 +445,12 @@ class DocumentBuilder implements PdfDocumentBuilder {
 			}
 		}
 
+		const layers =
+			options.layers === undefined
+				? []
+				: copyPageLayers(this.#owner, options.layers)
+		if (layers.length && Number(this.#version) < 1.5)
+			throw new TypeError("Page layers require PDF 1.5 or later")
 		const rotation = options.rotation ?? 0
 		if (![0, 90, 180, 270].includes(rotation)) {
 			throw new RangeError("PDF page rotation must be 0, 90, 180, or 270")
@@ -404,6 +463,7 @@ class DocumentBuilder implements PdfDocumentBuilder {
 				owner: this.#owner,
 				mediaBox: options.mediaBox,
 				content,
+				layers,
 				rotation,
 			}),
 		)
@@ -428,9 +488,28 @@ class DocumentBuilder implements PdfDocumentBuilder {
 		return this
 	}
 
-	compile(): PdfDocument {
-		const diagnostics = this.#sourceDiagnostics()
+	static source(builder: PdfDocumentBuilder) {
+		return builder instanceof DocumentBuilder ? builder.#source() : undefined
+	}
+	#source() {
+		const { diagnostics, pages: records } = this.#inspectSource()
 		throwForPdfErrors(diagnostics)
+		const layers = planPageLayers(
+			this.#owner,
+			records,
+			this.#groups,
+			this.#optionalConfiguration,
+		)
+		return {
+			pages: records,
+			outputIntent: this.#outputIntent,
+			blendingSpace: this.#blendingSpace,
+			layers,
+			baseState: this.#optionalConfiguration.baseState,
+		}
+	}
+	compile(): PdfDocument {
+		const { layers } = this.#source()
 		const rootChildren = this.#rootChildren
 		if (rootChildren === undefined) {
 			throw new Error("Unreachable: source validation requires a page tree")
@@ -439,7 +518,7 @@ class DocumentBuilder implements PdfDocumentBuilder {
 		const objects = createPdfObjectBuilder()
 		const catalog = objects.reserve<PdfCatalogDictionary>()
 		const groupReferences = new Map<PdfOptionalContentGroup, PdfReference>()
-		for (const group of this.#groups) {
+		for (const group of layers.groups) {
 			const record = getOptionalContentGroup(group, this.#owner)
 			groupReferences.set(
 				group,
@@ -655,7 +734,17 @@ class DocumentBuilder implements PdfDocumentBuilder {
 		): PdfReference<PdfPageDictionary> => {
 			const record = requirePageRecord(node)
 			const page = objects.reserve<PdfPageDictionary>()
-			const encoded = lowerContent(record.content, true)
+			const content = [...record.content]
+			for (const layer of record.layers) {
+				if (layer.content.length)
+					content.push(
+						this.optionalContent(
+							layers.byName.get(layer.name)!.group,
+							layer.content,
+						),
+					)
+			}
+			const encoded = lowerContent(content, true)
 			const contents = encoded.contents!
 
 			page.set(
@@ -764,19 +853,13 @@ class DocumentBuilder implements PdfDocumentBuilder {
 								D: dictionary({
 									BaseState: name(this.#optionalConfiguration.baseState),
 									ON: array(
-										...(this.#optionalConfiguration.on ?? []).map((group) =>
-											groupReferences.get(group)!,
-										),
+										...layers.on.map((group) => groupReferences.get(group)!),
 									),
 									OFF: array(
-										...(this.#optionalConfiguration.off ?? []).map((group) =>
-											groupReferences.get(group)!,
-										),
+										...layers.off.map((group) => groupReferences.get(group)!),
 									),
 									Order: array(
-										...(this.#optionalConfiguration.order ?? this.#groups).map(
-											(group) => groupReferences.get(group)!,
-										),
+										...layers.order.map((group) => groupReferences.get(group)!),
 									),
 								}),
 							}),
@@ -833,25 +916,22 @@ class DocumentBuilder implements PdfDocumentBuilder {
 		return objects.add(dictionary(entries) satisfies PdfInfoDictionary)
 	}
 
-	#sourceDiagnostics(): readonly PdfDiagnostic[] {
+	#inspectSource() {
+		const pages: PageRecord[] = []
+		const diagnostics: PdfDiagnostic[] = []
 		if (this.#rootChildren === undefined) {
-			return [
-				{
-					severity: "error",
-					code: "missing-page-tree",
-					path: "pages",
-					message: "Set at least one page-tree node before compiling the PDF",
-				},
-			]
+			diagnostics.push({
+				severity: "error",
+				code: "missing-page-tree",
+				path: "pages",
+				message: "Set at least one page-tree node before compiling the PDF",
+			})
+			return { pages, diagnostics }
 		}
 
-		const diagnostics: PdfDiagnostic[] = []
 		if (this.#version === "1.0" || this.#version === "1.1") {
 			for (const [key, value] of Object.entries(this.#metadata ?? {})) {
-				if (
-					typeof value === "string" &&
-					[...value].some((character) => character.codePointAt(0)! > 0x7f)
-				) {
+				if (typeof value === "string" && /\P{ASCII}/u.test(value)) {
 					diagnostics.push({
 						severity: "error",
 						code: "unsupported-version-feature",
@@ -893,14 +973,19 @@ class DocumentBuilder implements PdfDocumentBuilder {
 					return
 				}
 
-				if (
-					this.#version === "2.0" &&
-					record.content.some((content) => contentUsesFont(content))
-				) {
+				pages.push(record)
+				if (this.#version === "2.0") {
+					const layerIndex = record.layers.findIndex((layer) =>
+						layer.content.some(contentUsesFont),
+					)
+					if (layerIndex === -1 && !record.content.some(contentUsesFont)) return
 					diagnostics.push({
 						severity: "error",
 						code: "unsupported-version-feature",
-						path: `${path}.content`,
+						path:
+							layerIndex === -1
+								? `${path}.content`
+								: `${path}.layers[${layerIndex}].content`,
 						message:
 							"Standard 14 fonts require PDF 1.x; PDF 2.0 fonts must be fully described through the low-level API",
 					})
@@ -931,7 +1016,7 @@ class DocumentBuilder implements PdfDocumentBuilder {
 			visit(this.#rootChildren[index] as PdfPageTreeNode, `pages[${index}]`)
 		}
 
-		return diagnostics
+		return { diagnostics, pages }
 	}
 
 	#assertOwnedNodes(nodes: readonly PdfPageTreeNode[]): void {

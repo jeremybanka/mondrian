@@ -45,7 +45,11 @@ export function encodePageContent(
 			throw new TypeError("PDF content belongs to another document builder")
 		}
 
-		if (record.kind === "optional-content" || record.kind === "transform") {
+		if (
+			record.kind === "optional-content" ||
+			record.kind === "transform" ||
+			record.kind === "group"
+		) {
 			if (record.kind === "optional-content" && !groups.has(record.group))
 				groups.set(record.group, `OC${groups.size}`)
 			record.content.forEach((child) => collect(getContentRecord(child)))
@@ -68,7 +72,8 @@ export function encodePageContent(
 			if (!forms.has(content)) forms.set(content, `Fm${forms.size}`)
 		} else if (
 			record.kind === "optional-content" ||
-			record.kind === "transform"
+			record.kind === "transform" ||
+			record.kind === "group"
 		)
 			record.content.forEach(collectForms)
 	}
@@ -122,8 +127,11 @@ function encodeRecords(
 			result += "Q\nEMC\n"
 			continue
 		}
-		if (record.kind === "transform") {
-			result += `q\n${record.matrix.map(number).join(" ")} cm\n`
+		if (record.kind === "transform" || record.kind === "group") {
+			result +=
+				record.kind === "group"
+					? "q\n"
+					: `q\n${record.matrix.map(number).join(" ")} cm\n`
 			result += encodeRecords(
 				record.content.map(getContentRecord),
 				fonts,
@@ -144,11 +152,12 @@ function encodeRecords(
 		if (record.kind === "text") {
 			const layout = new Map<string, string>()
 			result += "q\nBT\n"
+			if (record.authored) result += "0 Tc 0 Tw 100 Tz 0 Ts 0 TL\n"
 			for (const operation of record.operations) {
 				const state = encodeTextLayout(operation, fonts)
 				if (state !== undefined) {
 					result += state
-					layout.set(operation.op, state)
+					if (!record.authored) layout.set(operation.op, state)
 					continue
 				}
 				switch (operation.op) {
@@ -156,6 +165,12 @@ function encodeRecords(
 					case "strokeColor":
 					case "paintState":
 						result += colors.encode(operation)
+						break
+					case "lineWidth":
+						result += `${number(operation.width)} w\n`
+						break
+					case "lineCap":
+						result += `${{ butt: 0, round: 1, square: 2 }[operation.cap]} J\n`
 						break
 					case "renderingMode":
 						result += `${operation.mode} Tr\n`
@@ -194,6 +209,12 @@ function encodeRecords(
 				case "lineWidth":
 					result += `${number(operation.width)} w\n`
 					break
+				case "lineCap":
+					result += `${{ butt: 0, round: 1, square: 2 }[operation.cap]} J\n`
+					break
+				case "curveTo":
+					result += `${operation.points.map(number).join(" ")} c\n`
+					break
 				case "moveTo":
 					result += `${number(operation.x)} ${number(operation.y)} m\n`
 					break
@@ -210,10 +231,10 @@ function encodeRecords(
 					result += "S\n"
 					break
 				case "fill":
-					result += "f\n"
+					result += operation.rule === "evenodd" ? "f*\n" : "f\n"
 					break
 				case "fillAndStroke":
-					result += "B\n"
+					result += operation.rule === "evenodd" ? "B*\n" : "B\n"
 					break
 				case "drawImage":
 					result += `q\n${number(operation.width)} 0 0 ${number(operation.height)} ${number(operation.x)} ${number(operation.y)} cm\n`

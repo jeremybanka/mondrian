@@ -77,6 +77,224 @@ pdf.setPages(page)
 await writeFile("hello.pdf", pdf.serialize())
 ```
 
+## Add layers to a PDF page
+
+List layers from back to front. Mondrian registers the PDF optional content groups, binds page resources and puts the frontmost layer at the top of the viewer’s Layers panel. Layers require PDF 1.5 or later.
+
+```ts
+import {
+	createPdfDocument,
+	rectangle,
+	rgb,
+	type PdfTextStyle,
+} from "mondrian.pdf"
+
+const pdf = createPdfDocument()
+const style: PdfTextStyle = {
+	font: pdf.standardFont("Helvetica"),
+	size: 14,
+	fill: rgb(0.03, 0.29, 0.25),
+}
+const paper = pdf.rectangle({
+	name: "Background",
+	at: [0, 0],
+	width: 360,
+	height: 160,
+	fill: rgb(1, 0.96, 0.85),
+})
+const title = pdf.text({
+	...style,
+	name: "Title",
+	at: [24, 110],
+	size: 28,
+	text: "Coastal garden",
+})
+const advice = pdf.text({
+	...style,
+	name: "Advice",
+	at: [24, 75],
+	lines: [
+		"Plant in the shelter of a hedge.",
+		"Leave room for sea thrift to spread.",
+	],
+	leading: 20,
+	frame: { width: 312, height: 60, firstBaseline: 14, flow: "reflow" },
+})
+pdf.setPages(
+	pdf.page({
+		mediaBox: rectangle(0, 0, 360, 160),
+		layers: [
+			{ name: "Paper", content: [paper] },
+			{ name: "Typography", content: [title, advice] },
+		],
+	}),
+)
+```
+
+Each `PdfPageLayer` has a name, a content array and optional initial visibility. For example, `{ name: "Guides", visible: false, content: [guide] }` starts hidden. Plain page `content` paints underneath the layers. Use an empty content array to include an empty layer.
+
+Matching names across pages share one toggle. Specify visibility once or repeat the same value. Layers default to visible. Names must be unique within a page, and the relative order of shared layers must be consistent across pages. Only pages included in `setPages()` contribute layers.
+
+For independent groups with the same display name, processing steps or explicit proof selection by handle, use `optionalContentGroup()` and `optionalContent()`. These groups remain independent of declarative layers. When both APIs are used, the viewer lists declarative layers above the explicitly configured groups.
+
+### Compose reusable content
+
+Coordinates are points from the lower left. The standalone `rectangle(xMin, yMin, xMax, yMax)` describes page bounds. The builder method `pdf.rectangle({ at, width, height, ... })` paints a shape.
+
+- Use `pdf.text({ ...style, at, text })` for a label or supply `lines` and positive `leading` for explicit lines. The first baseline starts at `at`. The optional `frame` records editing intent. Mondrian checks that the baselines fit. It draws the supplied lines without measuring, wrapping or clipping them. An editor can recompose a `"reflow"` frame or keep hard returns with `"fixed"`.
+- Share a `PdfTextStyle` or `PdfPaint` by spreading it into several descriptions. Text and shapes take a fill, a stroke or both. For hollow letters use `stroke: { color, width: 1 }` without a fill. Include `fill` to paint the interiors too. Omitting both keeps the default text fill. Text callbacks support `.lineWidth()` and `.lineCap()` alongside `.renderingMode()`. PDF supports gray, RGB, CMYK, spot inks and explicit `paintState`. For curves, give anchors absolute `incoming` and `outgoing` control points. Add `subpaths` and choose `fillRule: "evenodd"` for holes independent of winding.
+- Use `pdf.group({ name: "Heading", content: [title, advice] })` for a logical group with scoped graphics state. Use `pdf.form` when you need a reusable PDF XObject with a bounding box. Place an image from the same builder with `pdf.placeImage({ image, at: [24, 24], width: 96, height: 64 })`.
+- `pdf.transform({ translate: [24, 30], rotate: 30, scale: 2 }, [title])` scales first, rotates counterclockwise in degrees about the local origin, then translates. Scale can also be an `[x, y]` pair. Six-number matrices and the existing text and graphics callbacks remain available.
+
+## Create editable Illustrator artwork
+
+To keep your original Mondrian page and add native Illustrator editing, pass the builder from the layer example to `withIllustratorEditing`. This experimental API works in browsers and Node.js.
+
+```ts
+import { serializePdf } from "mondrian.pdf"
+import { withIllustratorEditing } from "mondrian.pdf/illustrator"
+
+const editable = await withIllustratorEditing(pdf)
+const bytes = serializePdf(editable)
+```
+
+The result is a new `PdfDocument`. Mondrian compiles the builder once and derives the private Illustrator artwork from the same authoring information. A PDF viewer sees the original page. Illustrator can use the named objects and reflowing frame. The input stays unchanged. Finish editing the source before export, since subsequent changes to public page content would leave the private artwork stale.
+
+- The exporter keeps the PDF version, document information, IDs, page boxes, content streams, resources and optional content configuration. Each page refers to the same Illustrator editing data through its `PieceInfo` and sets `LastModified`. Serialization writes a new file with new offsets. This does not preserve signed bytes.
+- You can also pass `pdf.compile()` or `parsePdf(bytes)`. The public operators lack item names and frame geometry. Single lines default to point labels. For a multiline run, supply a known frame with `areaText` or explicitly return `null` for separate labels. The live builder’s `frame` takes precedence.
+- Unsupported content rejects the promise. Use PDF 1.3 or later, flat layers and nested artwork groups, solid process or supported spot paths and standard WinAnsi text. Illustrator uses installed fonts and recomposes reflowing stories. Its line breaks and font metrics can differ from the public page. Custom fonts, mixed process color models, arbitrary transparency groups, annotations and existing Illustrator data are among the rejected cases. See [experimental support](#experimental-editable-pdf-support) for naming and text limits.
+
+### Start from an artwork description
+
+Use `ArtworkDocument` directly when designing for Illustrator, exporting a script or generating both representations from scratch.
+
+For a standalone `.ai` file, open the editable PDF or run the script in Illustrator, then use **Save As → Adobe Illustrator**. Mondrian generates the editable PDF without Illustrator. It does not write `.ai` files directly.
+
+```ts
+import { writeFile } from "node:fs/promises"
+import { rgb, serializePdf } from "mondrian.pdf"
+import {
+	type ArtworkDocument,
+	compileArtworkPdf,
+	compileIllustratorPdf,
+	serializeIllustratorScript,
+} from "mondrian.pdf/illustrator"
+
+const artwork: ArtworkDocument = {
+	artboards: [{ name: "Garden", width: 360, height: 160 }],
+	layers: [
+		{
+			name: "Typography",
+			items: [
+				{
+					kind: "areaText",
+					name: "Advice",
+					at: [24, 110],
+					width: 312,
+					height: 90,
+					firstBaseline: 16,
+					font: "ArialMT",
+					size: 15,
+					leading: 20,
+					fill: rgb(0.1, 0.23, 0.19),
+					flow: "reflow",
+					lines: [
+						"Start with plants that bend in the wind.",
+						"Leave room for sea thrift to spread.",
+					],
+				},
+			],
+		},
+	],
+}
+
+await writeFile("garden.jsx", serializeIllustratorScript(artwork))
+const proof = compileArtworkPdf(artwork, { fonts: { ArialMT: "Helvetica" } })
+await writeFile("garden.pdf", serializePdf(proof))
+const editable = compileIllustratorPdf(artwork)
+await writeFile("garden-editable.pdf", serializePdf(editable))
+```
+
+- Run `garden.jsx` with **File → Scripts → Other Script…** in Illustrator to create an unsaved RGB document. The script supports groups, simple point and area text and multiple artboards. Use editable PDF output for mixed runs, transformed type and advanced text styling.
+- `garden.pdf` uses standard PDF optional content groups and contains no private Illustrator data. Illustrator may split lines or flatten layers on import.
+- `garden-editable.pdf` contains a standard layered page and a separately generated Illustrator document in the page’s `PieceInfo`. Generation works in browsers and Node.js without an Illustrator installation, template or saved specimen. Regenerate both representations from the artwork after edits. Changing the compiled PDF page alone leaves the Illustrator artwork out of sync.
+
+### Export an editable PDF in a browser
+
+Use the bytes from the `withIllustratorEditing` example above to create a browser download. If you already have an `ArtworkDocument`, use `compileIllustratorPdfAsync(artwork)` to generate a new PDF from it. Both APIs return a promise of a `PdfDocument`.
+
+```ts
+const blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" })
+```
+
+In a browser, the first valid editable export dynamically imports the Zstandard encoder and initializes WebAssembly. Subsequent calls reuse the encoder. The module includes its WASM bytes. Use a bundler with code splitting and deploy the lazy chunk alongside the application. No Node polyfills, separate WASM asset or compression service are needed. If loading or initializing the encoder fails, the promise rejects.
+
+The main PDF library, the artwork bridge, JSX generation and standard PDF export do not load this encoder. On Node.js both asynchronous APIs and the Node-only synchronous `compileIllustratorPdf` use native `node:zlib` Zstandard compression.
+
+### Convert a Mondrian PDF to artwork
+
+Pass the live Mondrian builder to `artworkFromPdf(pdf)` to keep object names, group hierarchy and exact text frames, including one-line paragraphs. This route reads the builder directly. Explicit frame geometry takes precedence over the `areaText` callback. Groups must stay within one layer. The script exporter supports groups and hidden layers. For the experimental editable PDF, keep the layers visible and the items flat.
+
+Passing `pdf.compile()` or `parsePdf(bytes)` reads public PDF page content. Ordinary PDF output contains the visible drawing and optional-content layers. It omits the builder’s editing hints. Both routes return an ordinary `ArtworkDocument` and ignore private Illustrator data.
+
+```ts
+import { readFile, writeFile } from "node:fs/promises"
+import { parsePdf, serializePdf } from "mondrian.pdf"
+import {
+	type IllustratorEditingOptions,
+	artworkFromPdf,
+	withIllustratorEditing,
+	serializeIllustratorScript,
+} from "mondrian.pdf/illustrator"
+
+const pdf = parsePdf(await readFile("garden.pdf"))
+const options: IllustratorEditingOptions = {
+	areaText: ({ lines }) =>
+		lines.length > 1
+			? { width: 312, height: 90, firstBaseline: 16, flow: "reflow" }
+			: null,
+}
+const artwork = artworkFromPdf(pdf, options)
+await writeFile("from-pdf.jsx", serializeIllustratorScript(artwork))
+await writeFile(
+	"from-pdf.pdf",
+	serializePdf(await withIllustratorEditing(pdf, options)),
+)
+```
+
+The example supplies the known dimensions of a paragraph. PDF records glyph positions but usually omits the original frame and the distinction between hard and soft breaks. Only the standalone `artworkFromPdf` bridge infers a frame. Without a callback, compatible lines advanced with `nextLine()` inside one text object become a reflowing frame extending to the right edge of the artboard. Its top sits one font size above the first baseline and its bottom a quarter of a font size below the last. Independently positioned labels and separate text objects stay separate. The callback receives each candidate, including single lines, and can return a frame or `null` for point labels. Check the result for overflow and unintended rewrapping.
+
+- Each page becomes an artboard in points. The bridge applies page origins, rotations, user units and content transforms. PDF optional content groups supply layer names and initial visibility. Paint order takes precedence over panel order. Unlayered artwork gets generated layers. The public PDF reader cannot recover object names or logical groups. Both routes generate artboard names and omit embedded fonts and general metadata.
+- The bridge reads RGB, gray, CMYK and linear CMYK or RGB spot paint, solid strokes, rectangles, straight and cubic paths, compound contours, simple Form XObjects and WinAnsi text with invertible transforms. The 12 standard WinAnsi faces map to installed Arial, Times New Roman and Courier New variants by default. Use `fonts` to map PDF BaseFont names to installed Illustrator PostScript names. Text converted to outlines remains paths.
+- Conversion throws on unsupported painting operations, with the page, operator and decoded offset when available. Examples include image masks with mattes, nonlinear spot tints, non-normal blending, arbitrary unmodeled clipping paths, dashes, nonuniform strokes, positioned glyphs, custom character maps and conflicting layer orders. Form instances expand into independent artwork. A Form boundary that may cut into artwork becomes a clipping group, including when the Form is rotated. The PDF reader also accepts axis-aligned rectangle clips followed by the end-path operator. The output format still has its own restrictions.
+
+Run `node packages/mondrian/examples/illustrator-from-pdf.ts` after building to produce the Coastal Garden and compound-path comparisons as PDFs and scripts.
+
+### Experimental editable PDF support
+
+Use printable ASCII artboard names. Multiple pages share one editing dictionary. Artboards are top-aligned, spaced 36 pt apart and wrapped into rows within a 16,382 pt square. Keep artwork within its page to avoid overlapping adjacent boards. Layers support initial visibility and artwork-level locking. Groups nest within layers. Repeated names, punctuation and spaces get distinct XML identifiers. Use nonempty layer and item names without control characters or supplementary Unicode characters. Mondrian saves an opening view centered on the combined artboard bounds. The exact zoom and visible area depend on the Illustrator workspace.
+
+- **Paths** support solid fills and strokes, and compound contours with nonzero or even-odd winding. Use RGB or CMYK process paint per document. Gray retains its channel. Named path inks need a linear tint from unprinted paper to a CMYK or RGB alternate. CMYK and spot paths support overprint mode 1. ICC-qualified spot alternates and mixed RGB and CMYK process colors are rejected. Print colors require PDF output. No print color accuracy is implied.
+- **Text** supports WinAnsi point labels and area text, mixed font and color runs, horizontal scaling, baseline shift and affine transforms. Standard Helvetica, Times and Courier variants use the corresponding Arial, Times New Roman and Courier New PostScript names. Install these fonts before opening the PDF. Use fill, stroke, both or invisible text. Editable strokes support butt, round and square caps, rotation, uniform scaling and positive horizontal character scaling. The text matrix scales the glyphs alone. An outer graphics transform also scales the stroke. Use positive widths and horizontal factors representable to five decimal places, with default joins and miter limits. Hairlines, shear and nonuniform stroke matrices are rejected. Character and word spacing must convert to whole thousandths of an em. Word spacing is encoded as tracking on existing spaces.
+- **Text inks** support linear paper-to-CMYK and paper-to-RGB spot alternates for fills and strokes. Use `spot(ink, tint)`, `.spotFill(ink, tint)` or `.spotStroke(ink, tint)`. For CMYK and spot paints, set `fillOverprint` and `strokeOverprint` independently in `paintState` with `overprintMode: 1`. Nonlinear alternates are supported by ordinary PDF export and rejected for Illustrator editing. For the scope of first-edit checks on area text, see the [paragraph tests](docs/illustrator-pdf.md#independent-area-text-retest). See the [desktop results and example](docs/illustrator-pdf.md#live-text-inks).
+- **Paragraphs** join reference lines with spaces for reflow or with hard returns for fixed flow. Each frame has an explicit fixed first baseline. Point labels use 120% leading. Text engine values use five decimal places. Check recomposition and overflow in Illustrator. See the [tested text cases and limits](docs/illustrator-pdf.md#live-text-strokes-and-spot-alternates).
+- **Images** support baseline gray and RGB JPEGs, and eight-bit RGB or CMYK samples with optional straight alpha. Each image has a unit-square placement matrix. The public page keeps its original image streams and profiles. Native image data contains decoded samples. Use one RGB profile or one CMYK destination profile. Per-image intent overrides, conflicting profiles and more than 256 MiB of expanded native samples are rejected. Parsed streams also have decoding limits. M92 and M93 exercised RGB images and alpha on macOS Illustrator 31.0.1. Profile assignment and CMYK image appearance still need desktop checks. JSX does not embed images.
+- **Modification dates** for the page and Illustrator artwork default to the Unix epoch for reproducible output. Pass `modified` to set both.
+
+**Earlier proofs verified in Illustrator 31.0.1 on macOS.** Two `withIllustratorEditing` examples each passed a preserving PDF save and reopen. A Coastal Garden paragraph remained editable, and two filled and stroked compound paths remained independently movable. The compound paths used closed rectangular contours and covered both winding rules. A separate check of the current Coastal Garden export confirmed a centered opening view, correct Sun coordinates, live title and paragraph reflow. Two unequal artboards also opened together in full. The earlier artwork-first Coastal Garden example retained editable text and paths through three generations each of preserving PDF and PDF-compatible AI saves.
+
+When saving an edited PDF in Illustrator, enable **Preserve Illustrator Editing Capabilities** to keep native layers and live paragraphs. Other Illustrator versions and Windows remain unverified. See the [verification notes](https://github.com/jeremybanka/mondrian/blob/main/packages/mondrian/docs/illustrator-pdf.md) for tested presets, browser checks and coverage limits.
+
+### Artwork conventions
+
+- List layers and items from back to front. Set `visible: false` to hide a layer initially and `locked: true` to lock it in Illustrator. Each artboard becomes a PDF page. Set a top-level item’s zero-based `artboard` index to place it on another board. Groups inherit placement and flatten in PDF.
+- Coordinates are points from the bottom left of the artboard. A rectangle starts at its bottom left. A path uses absolute `at`, `incoming` and `outgoing` coordinates for each anchor, including the closing segment. Shapes accept solid fills and strokes. To make a compound path, add `subpaths` with their own `points` and `closed` flags. All contours share the same paint. Set `fillRule` to `"evenodd"` to alternate filled regions and holes. The default is `"nonzero"`. The PDF graphics builder accepts the same optional rule in `fill()` and `fillAndStroke()`.
+- Use `pointText` for a single label and `areaText` for a paragraph. Both start at the first baseline. `firstBaseline` sets the distance down from the frame top where Illustrator supports it. The PDF draws the supplied lines at the specified leading. Illustrator joins them with spaces for `"reflow"` or inserts hard returns for `"fixed"`. Check the resulting frame for rewrapping or overflow, especially after substituting fonts.
+- Supply Illustrator PostScript font names. Set `fallbackFonts` on the script serializer to allow substitutions in preference order. The script reports substitutions and stops if no requested face is available. Set `fitFallback: true` on a reflow frame to let Illustrator narrow it when a substitute can reproduce the reference breaks.
+- PDF output supports WinAnsi text with the standard Helvetica, Times and Courier faces. Map other font names explicitly with `fonts`. Font metrics can differ between outputs. JSX supports Unicode independently of the PDF proof.
+
+Run `node packages/mondrian/examples/coastal-garden.ts` from the repository root to write all three Coastal Garden files in the current directory. An optional argument selects an existing output directory. See the [full example](https://github.com/jeremybanka/mondrian/blob/main/packages/mondrian/examples/coastal-garden.ts) for curved illustration paths and a reflowing paragraph.
+
 ## Visual artifact testing
 
 Import `mondrian.pdf/vitest` to register a matcher that renders serialized PDF

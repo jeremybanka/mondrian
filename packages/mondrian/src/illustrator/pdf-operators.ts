@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { installedFonts, installedName } from "./fonts.ts"
-import { rgb } from "../color.ts"
+import { rgb, gray, cmyk, separation, spot } from "../color.ts"
 import {
 	pdfDictionaryEntries,
 	pdfValueName,
@@ -99,19 +99,76 @@ export function mappedFont(name: string, options: PdfArtworkOptions) {
 	return installedName(name)
 }
 
-function checkPaint(ctx: Context, resource: Value) {
+function checkPaint(ctx: Context, resource: Value, state: State) {
 	if (!isKind(resource, "dictionary"))
 		throw new TypeError("Expected an ExtGState dictionary")
+	const op = ctx.field(resource, "op"),
+		OP = ctx.field(resource, "OP"),
+		mode = ctx.field(resource, "OPM")
 	for (const [key, entry] of pdfDictionaryEntries(resource)) {
 		const v = ctx.resolve(entry)
 		if (key === "Type" && pdfValueName(v) === "ExtGState") continue
 		if ((key === "ca" || key === "CA") && v === 1) continue
-		if ((key === "op" || key === "OP") && v === false) continue
+		if ((key === "op" || key === "OP") && typeof v === "boolean") continue
 		if (key === "OPM" && (v === 0 || v === 1)) continue
 		if (key === "BM" && pdfValueName(v) === "Normal") continue
 		if (key === "SMask" && pdfValueName(v) === "None") continue
 		throw new TypeError("Unsupported graphics state /" + key)
 	}
+	state.paintState = {
+		fillOverprint:
+			op === true ||
+			(op === undefined &&
+				(OP === true ||
+					(OP === undefined && !!state.paintState?.fillOverprint))),
+		strokeOverprint:
+			OP === true || (OP === undefined && !!state.paintState?.strokeOverprint),
+		overprintMode:
+			mode === 1 ? 1 : mode === 0 ? 0 : (state.paintState?.overprintMode ?? 0),
+	}
+}
+
+function spotSpace(ctx: Context, space: Value) {
+	if (
+		!isKind(space, "array") ||
+		space.items.length !== 4 ||
+		pdfValueName(ctx.resolve(space.items[0])) !== "Separation"
+	)
+		throw new TypeError("Unsupported color space or spot ink")
+	const name = pdfValueName(ctx.resolve(space.items[1])),
+		alternate = pdfValueName(ctx.resolve(space.items[2])),
+		fn = ctx.resolve(space.items[3])
+	if (
+		!name ||
+		alternate !== "DeviceCMYK" ||
+		!isKind(fn, "dictionary") ||
+		ctx.field(fn, "FunctionType") !== 2
+	)
+		throw new TypeError("Unsupported spot ink alternate")
+	function values(key: string, length: number) {
+		const v = ctx.field(fn as PdfDictionary, key)
+		if (!isKind(v, "array") || v.items.length !== length)
+			throw new TypeError("Invalid tint transform " + key)
+		return v.items.map((n) => numeric(ctx.resolve(n)))
+	}
+	if (
+		values("Domain", 2).join() !== "0,1" ||
+		(ctx.field(fn, "Range") && values("Range", 8).join() !== "0,1,0,1,0,1,0,1")
+	)
+		throw new TypeError("Unsupported tint transform domain or range")
+	function endpoint(key: string) {
+		const v = values(key, 4)
+		return cmyk(v[0]!, v[1]!, v[2]!, v[3]!)
+	}
+	return spot(
+		separation(name, {
+			type: "exponential",
+			zero: endpoint("C0"),
+			full: endpoint("C1"),
+			exponent: numeric(ctx.field(fn, "N")),
+		}),
+		1,
+	)
 }
 
 // Form XObjects have an implicit clip, even when there is no W operator.
@@ -227,6 +284,12 @@ const arities: Record<string, number> = {
 	j: 1,
 	M: 1,
 	d: 2,
+	k: 4,
+	K: 4,
+	cs: 1,
+	CS: 1,
+	scn: 1,
+	SCN: 1,
 	rg: 3,
 	RG: 3,
 	g: 1,
@@ -257,8 +320,8 @@ const arities: Record<string, number> = {
 export function initialState(matrix: Matrix): State {
 	return {
 		matrix,
-		fill: rgb(0, 0, 0),
-		stroke: rgb(0, 0, 0),
+		fill: gray(0),
+		stroke: gray(0),
 		width: 1,
 		cap: "butt",
 		join: 0,
@@ -281,7 +344,9 @@ export function drawContent(
 		const spaces = ctx.field(resources, "ColorSpace")
 		if (
 			isKind(spaces, "dictionary") &&
-			["DefaultGray", "DefaultRGB"].some((key) => ctx.field(spaces, key))
+			["DefaultGray", "DefaultRGB", "DefaultCMYK"].some((key) =>
+				ctx.field(spaces, key),
+			)
 		)
 			throw new TypeError("Unsupported default color space override")
 	}
@@ -406,17 +471,34 @@ export function drawContent(
 					break
 				case "g":
 				case "G":
-					state[op === "g" ? "fill" : "stroke"] = rgb(n(0), n(0), n(0))
+					state[op === "g" ? "fill" : "stroke"] = gray(n(0))
 					break
 				case "gs":
-					checkPaint(ctx, resource(ctx, resources, "ExtGState", args[0]))
+					checkPaint(ctx, resource(ctx, resources, "ExtGState", args[0]), state)
 					break
 				case "k":
 				case "K":
-					throw new TypeError("CMYK requires a color conversion policy")
+					state[op === "k" ? "fill" : "stroke"] = cmyk(n(0), n(1), n(2), n(3))
+					break
 				case "cs":
-				case "CS":
-					throw new TypeError("Unsupported color space or spot ink")
+				case "CS": {
+					if (!ctx.field(resources, "ColorSpace"))
+						throw new TypeError("Unsupported color space or spot ink")
+					state[op === "cs" ? "fill" : "stroke"] = spotSpace(
+						ctx,
+						resource(ctx, resources, "ColorSpace", args[0]),
+					)
+					break
+				}
+				case "scn":
+				case "SCN": {
+					const key = op === "scn" ? "fill" : "stroke"
+					const current = state[key]
+					if (current.space !== "Separation")
+						throw new TypeError("Expected a spot ink")
+					state[key] = spot(current.ink, n(0))
+					break
+				}
 				case "Do":
 					drawForm(
 						ctx,

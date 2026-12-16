@@ -6,7 +6,7 @@ import type {
 	ArtworkTextRun,
 	ArtworkTextStyle,
 } from "./artwork.ts"
-import type { PdfRgbColor } from "../color.ts"
+import type { PdfProcessColor, PdfColor, PdfPaintState } from "../color.ts"
 import { concat, identity, type Matrix } from "./pdf-path.ts"
 
 export interface PdfArtworkText {
@@ -15,7 +15,7 @@ export interface PdfArtworkText {
 	readonly at: ArtworkPoint
 	readonly font: string
 	readonly size: number
-	readonly fill: PdfRgbColor
+	readonly fill: PdfProcessColor
 	readonly lines: readonly string[]
 	readonly leading: number
 }
@@ -46,8 +46,9 @@ export interface TextState extends Pick<
 	font?: string
 	size: number
 	leading: number
-	fill: PdfRgbColor
-	stroke: PdfRgbColor
+	fill: PdfColor
+	stroke: PdfColor
+	paintState?: PdfPaintState
 	width: number
 	cap: string
 	join: number
@@ -63,7 +64,7 @@ interface Line {
 	font: string
 	size: number
 	at: ArtworkPoint
-	fill: PdfRgbColor
+	fill: PdfProcessColor
 	text: string
 	advance: number
 	leading: number
@@ -120,6 +121,16 @@ export class PdfText {
 				(state.horizontalScale && state.horizontalScale !== 100))
 		)
 			throw new TypeError("Unsupported transformed or non-default text stroke")
+		if (
+			state.fill.space === "Separation" ||
+			(stroked && state.stroke.space === "Separation")
+		)
+			throw new TypeError("Unsupported spot ink on live text")
+		if (
+			state.paintState?.fillOverprint ||
+			(stroked && state.paintState?.strokeOverprint)
+		)
+			throw new TypeError("Unsupported text overprint")
 		const style: ArtworkTextStyle = {
 			font: state.font,
 			size,
@@ -133,7 +144,9 @@ export class PdfText {
 				? { horizontalScale: state.horizontalScale }
 				: {}),
 			...(state.renderingMode ? { renderingMode: state.renderingMode } : {}),
-			...(stroked ? { strokeColor: state.stroke } : {}),
+			...(stroked && state.stroke.space !== "Separation"
+				? { strokeColor: state.stroke }
+				: {}),
 		}
 		const text = winAnsi.decode(bytes)
 		if (
@@ -219,6 +232,7 @@ export class PdfText {
 					(run) =>
 						run.font !== style.font ||
 						run.size !== style.size ||
+						run.fill.space !== style.fill.space ||
 						run.fill.components.some(
 							(c, i) => c !== style.fill.components[i],
 						) ||

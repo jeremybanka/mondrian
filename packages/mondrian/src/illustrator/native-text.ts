@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import type { PdfProcessColor } from "../color.ts"
 import { textString } from "../objects.ts"
 import { installedName, proofFonts } from "./fonts.ts"
 import type { ArtworkItem, ArtworkTextStyle } from "./artwork.ts"
@@ -61,10 +62,16 @@ const resource = (data: Value) =>
 	fields([0, [fields([0, data])]], [1, [ref(0)]])
 const version = fields([0, "7"], [1, "11"], [2, "0"], [3, utf("Illustrator")])
 const id = (key: string) => "(" + uuid("mondrian/text/" + key) + ")"
-const paint = (components: readonly number[]) =>
+const paint = (color: PdfProcessColor) =>
 	fields(
 		[99, "/SimplePaint"],
-		[0, fields([0, "1"], [1, ["1.0", ...components.map(real)]])],
+		[
+			0,
+			fields(
+				[0, { DeviceGray: "0", DeviceRGB: "1", DeviceCMYK: "2" }[color.space]],
+				[1, ["1.0", ...color.components.map(real)]],
+			),
+		],
 	)
 
 function storyOf(frame: TextFrame) {
@@ -241,7 +248,7 @@ function storyData(
 			[1, real(style.size)],
 			[4, "false"],
 			[5, real(leading(frame))],
-			[53, paint(style.fill.components)],
+			[53, paint(style.fill)],
 			[92, "0.0"],
 		)
 		if (style.horizontalScale !== undefined)
@@ -252,7 +259,7 @@ function storyData(
 			features.set(56, String(style.renderingMode === 2))
 			features.set(57, String(!!style.strokeColor))
 			if (style.strokeColor) {
-				features.set(54, paint(style.strokeColor.components))
+				features.set(54, paint(style.strokeColor))
 				features.set(63, "1.0")
 			}
 		}
@@ -320,7 +327,7 @@ export function textDocument(
 		],
 		[1, [ref(0)]],
 	)
-	const fill = paint(frame.fill.components)
+	const fill = paint(frame.fill)
 	const normalChar = fields(
 		[0, "0"],
 		[1, real(frame.size)],

@@ -388,3 +388,19 @@ it("shares one native piece across page-tree leaves and offsets paths and storie
 	}
 	expect(serializePdf(source)).toEqual(builder.serialize())
 })
+
+it("preserves CMYK channels, gray, inverse named tint and stroke overprint", async () => {
+	const { inkProof } = await import("../../examples/illustrator-coverage.ts")
+	const pdf = inkProof()
+	for (const source of [pdf, parsePdf(pdf.serialize())]) {
+		const { native } = extract(
+			serializePdf(await withIllustratorEditing(source)),
+		)
+		expect(native).toContain("%AI9_ColorModel: 2")
+		expect(native).toContain("0 0.8 0.9 0 k")
+		expect(native).toContain("1 0 0.4 0 (Sea Glass) 0.6 x")
+		expect(native).toContain("0.5 g")
+		expect(native.match(/1 R\r0 0 0 1 K/gu)).toHaveLength(3)
+		expect(engine(native)).toContain("/0 2 /1 [ 1.0 0.0 0.0 0.0 1.0 ]")
+	}
+})

@@ -21,6 +21,11 @@ const script = String.raw`#target illustrator
     }
 
     function rgb(paint) {
+        if (paint.space === "DeviceGray") {
+            var gray = new GrayColor();
+            gray.gray = 100 * (1 - paint.components[0]);
+            return gray;
+        }
         var color = new RGBColor();
         color.red = paint.components[0] * 255;
         color.green = paint.components[1] * 255;
@@ -267,7 +272,16 @@ export function serializeIllustratorScript(
 		throw new TypeError("Expected fallback PostScript font names")
 	validateArtwork(document)
 	function check(item: ArtworkItem) {
-		if (item.kind === "group") item.items.forEach(check)
+		if (item.kind === "group") return item.items.forEach(check)
+		const stroke = "stroke" in item ? item.stroke?.color : undefined
+		if (
+			item.fill?.space === "DeviceCMYK" ||
+			item.fill?.space === "Separation" ||
+			stroke?.space === "DeviceCMYK" ||
+			stroke?.space === "Separation" ||
+			("paintState" in item && item.paintState)
+		)
+			throw new TypeError("Print artwork requires editable PDF output")
 		if (
 			(item.kind === "pointText" || item.kind === "areaText") &&
 			(item.runs ||

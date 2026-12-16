@@ -6,6 +6,7 @@ import {
 	ascii,
 	asciiTextString,
 	hexString,
+	gray,
 	createPdfDocument,
 	createPdfObjectBuilder,
 	dictionary,
@@ -294,7 +295,7 @@ it("normalizes nested pages, rotation, offsets, reusable forms, cubic closures a
 					artboard: 0,
 					kind: "path",
 					closed: true,
-					fill: rgb(0.5, 0.5, 0.5),
+					fill: gray(0.5),
 					points: [
 						{ at: [10, 190], incoming: [30, 190] },
 						{ at: [20, 165], outgoing: [35, 175] },
@@ -333,7 +334,7 @@ it("honors paint order with unlayered content and rejects contradictory layer st
 })
 
 it.each([
-	["0 0 0 1 k", "k at decoded offset"],
+	["0 0 1 k", "k at decoded offset"],
 	["0 0 1 1 re W n", "clipping"],
 	["2 0 0 1 0 0 cm 0 0 2 2 re S", "nonuniform"],
 	["[4 1] 0 d 0 0 2 2 re S", "dash"],
@@ -412,7 +413,7 @@ it("preserves explicit leading when a single line is known to be an area frame",
 	})
 })
 
-it("accepts opaque knockout and rejects print overprint, CMYK, and image painting", () => {
+it("retains knockout, overprint and CMYK paint", () => {
 	const pdf = createPdfDocument()
 	function painted(overprint: boolean) {
 		return pdf.graphics((g) =>
@@ -432,7 +433,9 @@ it("accepts opaque knockout and rejects print overprint, CMYK, and image paintin
 		at: [1, 2],
 	})
 	pdf.setPages(pdf.page({ mediaBox, content: [painted(true)] }))
-	expect(() => artworkFromPdf(pdf)).toThrow(/graphics state \/op/u)
+	expect(artworkFromPdf(pdf).layers[0]!.items[0]).toMatchObject({
+		paintState: { fillOverprint: true },
+	})
 	pdf.setPages(
 		pdf.page({
 			mediaBox,
@@ -443,7 +446,9 @@ it("accepts opaque knockout and rejects print overprint, CMYK, and image paintin
 			],
 		}),
 	)
-	expect(() => artworkFromPdf(pdf)).toThrow(/CMYK/u)
+	expect(artworkFromPdf(pdf).layers[0]!.items[0]).toMatchObject({
+		fill: { space: "DeviceCMYK" },
+	})
 	const image = pdf.jpeg(
 		readFileSync(new URL("./fixtures/print-images/rgb.jpg", import.meta.url)),
 	)
@@ -639,7 +644,9 @@ it("declines unmodeled font metrics, optional-content policies and unsupported o
 		/layer configuration/u,
 	)
 	await expect(
-		withIllustratorEditing(raw("0 0 0 1 k 1 1 10 10 re f")),
+		withIllustratorEditing(
+			raw("0 0 0 1 k 1 1 10 10 re f 1 0 0 rg 20 1 10 10 re f"),
+		),
 	).rejects.toThrow(/CMYK/u)
 	const source = raw("0.4 g 12 12 18 18 re f", "0.2 G 5 5 m 7 7 l S")
 	const result = await withIllustratorEditing(source)

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 import { itemName } from "../authoring.ts"
-import { rgb, type PdfColor } from "../color.ts"
 import { getContentRecord, getFontRecord, type PdfContent } from "../content.ts"
 import type { PdfOptionalContentGroup } from "../optional-content.ts"
 import type { ArtworkDocument, ArtworkItem } from "./artwork.ts"
@@ -15,21 +14,6 @@ interface Context {
 	options: PdfArtworkOptions
 	editing: boolean
 	emit: (item: ArtworkItem, layer?: PdfOptionalContentGroup) => void
-}
-
-function color(input: PdfColor) {
-	switch (input.space) {
-		case "DeviceGray": {
-			const [g] = input.components
-			return rgb(g, g, g)
-		}
-		case "DeviceRGB":
-			return input
-		case "DeviceCMYK":
-			throw new TypeError("CMYK requires a color conversion policy")
-		case "Separation":
-			throw new TypeError("Unsupported spot ink")
-	}
 }
 
 // Containers scope the CTM and text layout. Only legacy text callbacks
@@ -118,17 +102,13 @@ export function drawBuilder(
 		for (const op of record.operations) {
 			switch (op.op) {
 				case "fillColor":
-					state.fill = color(op.color)
+					state.fill = op.color
 					break
 				case "strokeColor":
-					state.stroke = color(op.color)
+					state.stroke = op.color
 					break
 				case "paintState":
-					if (op.state.fillOverprint || op.state.strokeOverprint)
-						throw new TypeError(
-							"Unsupported graphics state " +
-								(op.state.fillOverprint ? "/op" : "/OP"),
-						)
+					state.paintState = op.state
 					break
 				case "lineWidth":
 					state.width = op.width

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import type { PdfColor } from "../color.ts"
 import type {
 	ArtworkDocument,
 	ArtworkItem,
@@ -93,7 +94,31 @@ function identifiers() {
 function identity(uid: string) {
 	return ["%_/ArtDictionary :", uid, "%_;", "%_"]
 }
-function paint(rgb: readonly [number, number, number], stroke = false) {
+function paint(color: PdfColor, stroke = false) {
+	if (color.space === "Separation") {
+		const { full, zero, exponent, sourceProfile } = color.ink.tintTransform
+		if (
+			full.space !== "DeviceCMYK" ||
+			sourceProfile ||
+			exponent !== 1 ||
+			zero.components.some((v) => v !== 0)
+		)
+			throw new TypeError(
+				"Editable spot ink requires a linear paper-to-CMYK tint transform",
+			)
+		// Illustrator's x/X operand is the fraction of paper, opposite to PDF tint.
+		return [
+			...full.components.map(num),
+			literal(color.ink.name),
+			num(1 - color.tint),
+			stroke ? "X" : "x",
+		].join(" ")
+	}
+	if (color.space === "DeviceGray")
+		return num(color.components[0]) + (stroke ? " G" : " g")
+	if (color.space === "DeviceCMYK")
+		return color.components.map(num).join(" ") + (stroke ? " K" : " k")
+	const rgb = color.components
 	const [r, g, b] = rgb
 	// Simple alternate CMYK values for legacy readers. Last three components are RGB.
 	const v = Math.max(r, g, b)
@@ -118,6 +143,24 @@ function shape(
 	}
 	const fill = item.fill,
 		stroke = item.stroke
+	const state = item.paintState
+	if (
+		state &&
+		(state.fillOverprint || state.strokeOverprint) &&
+		state.overprintMode !== 1
+	)
+		throw new TypeError("Only overprint mode 1 is representable")
+	if (
+		(state?.fillOverprint &&
+			fill &&
+			fill.space !== "DeviceCMYK" &&
+			fill.space !== "Separation") ||
+		(state?.strokeOverprint &&
+			stroke &&
+			stroke.color.space !== "DeviceCMYK" &&
+			stroke.color.space !== "Separation")
+	)
+		throw new TypeError("Overprint requires CMYK or spot paint")
 	const cap = { butt: 0, round: 1, square: 2 }[stroke?.cap ?? "butt"]
 	const op = fill ? (stroke ? "b" : "f") : "s"
 	const contours = [
@@ -137,8 +180,10 @@ function shape(
 		"0 Ae",
 		"1 Ap",
 		pts.length + " As",
-		...(fill ? ["0 O", paint(fill.components)] : []),
-		...(stroke ? ["0 R", paint(stroke.color.components, true)] : []),
+		...(fill ? [state?.fillOverprint ? "1 O" : "0 O", paint(fill)] : []),
+		...(stroke
+			? [state?.strokeOverprint ? "1 R" : "0 R", paint(stroke.color, true)]
+			: []),
 		appearance[0]!,
 		cap + " J 0 j " + num(stroke?.width ?? 1) + " w 10 M []0 d",
 		item.kind === "path" && item.fillRule === "evenodd" ? "1 XR" : "0 XR",
@@ -297,7 +342,42 @@ function boardData(canvas: Layout) {
 		"%AI9_EndDocumentData",
 	)
 }
+// Illustrator assigns one document process model. Do not silently convert
+// the process numbers of mixed RGB/CMYK artwork without a color policy.
+function colorModel(art: ArtworkDocument) {
+	let rgb = false,
+		cmyk = false
+	const inks = new Map<string, string>()
+	function use(c: PdfColor | undefined) {
+		if (c?.space === "DeviceRGB") rgb = true
+		if (c?.space === "DeviceCMYK") cmyk = true
+		if (c?.space === "Separation") {
+			const { name, tintTransform } = c.ink
+			const signature = JSON.stringify(tintTransform.full.components)
+			if (inks.has(name) && inks.get(name) !== signature)
+				throw new TypeError("Conflicting spot ink " + name)
+			inks.set(name, signature)
+		}
+	}
+	function visit(i: ArtworkItem) {
+		if (i.kind === "group") return i.items.forEach(visit)
+		if (i.kind === "pointText" || i.kind === "areaText") {
+			for (const style of i.runs ?? [i]) {
+				if (!style.renderingMode || style.renderingMode === 2) use(style.fill)
+				use(style.strokeColor)
+			}
+		} else {
+			use(i.fill)
+			use(i.stroke?.color)
+		}
+	}
+	for (const layer of art.layers) layer.items.forEach(visit)
+	if (rgb && cmyk)
+		throw new TypeError("Mixed RGB and CMYK process colors require conversion")
+	return cmyk || (!rgb && inks.size) ? 2 : 1
+}
 export function nativeArtwork(art: ArtworkDocument, modified: Date) {
+	const model = colorModel(art)
 	const canvas = layout(art)
 	const frames: TextFrame[] = []
 	const body = layers(art, frames, canvas)
@@ -337,7 +417,7 @@ export function nativeArtwork(art: ArtworkDocument, modified: Date) {
 		"%AI5_ArtSize: 14400 14400",
 		"%AI5_RulerUnits: 2",
 		"%AI24_LargeCanvasScale: 1",
-		"%AI9_ColorModel: 1",
+		"%AI9_ColorModel: " + model,
 		"%AI5_ArtFlags: 0 0 0 1 0 0 1 0 0",
 		"%AI5_TargetResolution: 800",
 		"%AI5_NumLayers: " + art.layers.length,

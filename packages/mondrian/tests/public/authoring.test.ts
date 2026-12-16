@@ -339,7 +339,9 @@ it("uses the same owned paint and image resources as the callback API", () => {
 	expect(validatePdf(parsePdf(bytes))).toEqual([])
 	expect(bytes).toEqual(page(callbacks))
 	page([pdf.rectangle({ at, width: 10, height: 10, fill: tint })])
-	expect(() => artworkFromPdf(pdf)).toThrow(/spot/u)
+	expect(artworkFromPdf(pdf).layers[0]!.items[0]).toMatchObject({
+		items: [{ fill: tint }],
+	})
 	const other = createPdfDocument()
 	expect(() => other.placeImage({ image, at, width: 20, height: 20 })).toThrow(
 		/another/u,

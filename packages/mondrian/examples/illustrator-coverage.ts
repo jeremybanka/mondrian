@@ -2,7 +2,16 @@
 import { editableCoastalGarden } from "./coastal-garden.ts"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { createPdfDocument, rectangle, rgb, serializePdf } from "mondrian.pdf"
+import {
+	cmyk,
+	gray,
+	separation,
+	spot,
+	createPdfDocument,
+	rectangle,
+	rgb,
+	serializePdf,
+} from "mondrian.pdf"
 import {
 	compileIllustratorPdf,
 	artworkFromPdf,
@@ -188,8 +197,58 @@ export function boardsProof() {
 	)
 	return pdf
 }
+export function inkProof() {
+	const pdf = createPdfDocument()
+	const ink = separation("Sea Glass", {
+		type: "exponential",
+		zero: cmyk(0, 0, 0, 0),
+		full: cmyk(1, 0, 0.4, 0),
+		exponent: 1,
+	})
+	const black = cmyk(0, 0, 0, 1)
+	const boxes = [cmyk(0, 0.8, 0.9, 0), spot(ink, 0.4), gray(0.5)].map(
+		(fill, i) =>
+			pdf.rectangle({
+				at: [18 + i * 90, 50],
+				width: 80,
+				height: 64,
+				fill,
+				stroke: { color: black, width: 2 },
+				paintState: {
+					overprintMode: 1,
+					fillOverprint: false,
+					strokeOverprint: true,
+				},
+			}),
+	)
+	pdf.setPages(
+		pdf.page({
+			mediaBox: rectangle(0, 0, 296, 134),
+			layers: [
+				{
+					name: "Inks",
+					content: [
+						...boxes,
+						pdf.text({
+							font: pdf.standardFont("Helvetica"),
+							size: 14,
+							at: [18, 20],
+							text: "Process       Sea Glass       Gray",
+							fill: black,
+						}),
+					],
+				},
+			],
+		}),
+	)
+	return pdf
+}
 if (import.meta.main) {
 	const dir = process.argv[2] ?? "."
+	await writeFile(
+		join(dir, "M91-inks.pdf"),
+		serializePdf(await withIllustratorEditing(inkProof())),
+	)
 	await writeFile(
 		join(dir, "M90-boards.pdf"),
 		serializePdf(await withIllustratorEditing(boardsProof())),

@@ -121,6 +121,7 @@ function execute(source: string, installed = "DejaVuSans") {
 		app,
 		alert: (message: string) => alerts.push(message),
 		RGBColor: class {},
+		GrayColor: class {},
 		CoordinateSystem: { DOCUMENTCOORDINATESYSTEM: "document" },
 		DocumentColorSpace: { RGB: "rgb" },
 		StrokeCap: { ROUNDENDCAP: "round" },

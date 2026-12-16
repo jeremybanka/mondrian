@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import type { PdfRgbColor } from "../color.ts"
+import type { PdfColor, PdfPaintState } from "../color.ts"
 import type {
 	ArtworkAnchor,
 	ArtworkContour,
@@ -34,13 +34,14 @@ export function point(
 
 export interface PaintState {
 	matrix: Matrix
-	fill: PdfRgbColor
-	stroke: PdfRgbColor
+	fill: PdfColor
+	stroke: PdfColor
 	width: number
 	cap: "round" | "square" | "butt"
 	join: number
 	miter: number
 	dashed: boolean
+	paintState?: PdfPaintState
 }
 
 function strokeStyle(s: PaintState) {
@@ -127,6 +128,12 @@ export class PdfPath {
 		const paint = stroke
 			? { stroke: strokeStyle(state), ...(fill ? { fill: state.fill } : {}) }
 			: { fill: state.fill }
+		const overlap =
+			state.paintState &&
+			((fill && state.paintState.fillOverprint) ||
+				(stroke && state.paintState.strokeOverprint))
+				? { paintState: state.paintState }
+				: {}
 		if (this.rectangle) {
 			const [x, y, r, t] = this.rectangle
 			return {
@@ -135,6 +142,7 @@ export class PdfPath {
 				width: r - x,
 				height: t - y,
 				...paint,
+				...overlap,
 			}
 		}
 		const contours = [
@@ -147,6 +155,7 @@ export class PdfPath {
 			...(this.prior.length ? { subpaths: contours.slice(1) } : {}),
 			...(evenOdd ? { fillRule: "evenodd" as const } : {}),
 			...paint,
+			...overlap,
 		}
 	}
 }

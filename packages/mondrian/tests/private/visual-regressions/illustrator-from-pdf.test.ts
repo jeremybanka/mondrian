@@ -102,3 +102,10 @@ it("keeps each page in its own local coordinates", async () => {
 		serializePdf(await withIllustratorEditing(boardsProof())),
 	).toMatchPdfArtifact("illustrator-boards", visualArtifactOptions)
 })
+
+it("renders separate process, named tint and gray swatches", async () => {
+	const { inkProof } = await import("../../../examples/illustrator-coverage.ts")
+	await expect(
+		serializePdf(await withIllustratorEditing(inkProof())),
+	).toMatchPdfArtifact("illustrator-inks", visualArtifactOptions)
+})

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
-import type { PdfRgbColor } from "../color.ts"
+import {
+	fillColor,
+	paintState,
+	type PdfColor,
+	type PdfProcessColor,
+} from "../color.ts"
 
 import type {
 	PdfPoint,
@@ -10,7 +15,7 @@ import type {
 export type ArtworkPoint = PdfPoint
 export type ArtworkAnchor = PdfPathAnchor
 export type ArtworkContour = PdfContour
-type Paint = PdfPaint<PdfRgbColor> & { readonly paintState?: never }
+type Paint = PdfPaint
 
 type Flow =
 	| { readonly flow: "fixed"; readonly fitFallback?: never }
@@ -24,7 +29,7 @@ export interface ArtworkTextStyle {
 	/** Illustrator PostScript name. Bind it explicitly to a PDF face for PDF output. */
 	readonly font: string
 	readonly size: number
-	readonly fill: PdfRgbColor
+	readonly fill: PdfProcessColor
 	/** Added space after each character and space, in points. */
 	readonly characterSpacing?: number
 	readonly wordSpacing?: number
@@ -32,7 +37,7 @@ export interface ArtworkTextStyle {
 	readonly rise?: number
 	/** 0 fill, 1 stroke, 2 both, 3 invisible. */
 	readonly renderingMode?: 0 | 1 | 2 | 3
-	readonly strokeColor?: PdfRgbColor
+	readonly strokeColor?: PdfProcessColor
 }
 export interface ArtworkTextRun extends ArtworkTextStyle {
 	/** UTF-16 length, counting one separator between lines. */
@@ -137,17 +142,12 @@ function point(value: ArtworkPoint, path: string) {
 	)
 }
 
-function color(value: PdfRgbColor, path: string) {
-	check(
-		value?.space === "DeviceRGB" &&
-			Array.isArray(value.components) &&
-			value.components.length === 3 &&
-			Array.from(value.components).every(
-				(c) => Number.isFinite(c) && c >= 0 && c <= 1,
-			),
-		path,
-		"RGB components between 0 and 1",
-	)
+function color(value: PdfColor, path: string) {
+	try {
+		fillColor(value)
+	} catch (cause) {
+		throw new TypeError(path + ": invalid color", { cause })
+	}
 }
 
 function validateContour(item: ArtworkContour, path: string) {
@@ -280,6 +280,7 @@ function validateItem(item: ArtworkItem, path: string, depth: number) {
 		path,
 		"a fill or stroke",
 	)
+	if (item.paintState) paintState(item.paintState)
 	if (item.fill !== undefined) color(item.fill, path + ".fill")
 	if (item.stroke !== undefined) {
 		color(item.stroke?.color, path + ".stroke.color")

@@ -67,7 +67,16 @@ function extract(file: Uint8Array) {
 	const header = Buffer.from((get(info.AIMetaData) as PdfStream).data).toString(
 		"latin1",
 	)
+	expect(header).toContain(
+		"%%Creator: Mondrian (Adobe Illustrator(R) 24.0 compatible)\r",
+	)
 	expect(header).toContain("%%EndComments\r")
+	expect(
+		native
+			.slice(0, native.indexOf("%%BeginProlog"))
+			.replace(/^%%Document(?:Needed)?Fonts:[^\r]*\r/gmu, ""),
+	).toBe(header)
+	expect(header).not.toContain("OpenViewLayers:")
 	return { native, blocks }
 }
 function engine(native: string) {
@@ -88,8 +97,56 @@ function engine(native: string) {
 		),
 	).toString("latin1")
 }
+// Both records describe the same upper-left point and scale. Check that
+// the complete layout fits and is centered, including inter-board gaps.
+function checkOpeningView(native: string, width: number, height: number) {
+	const modern = native.match(/^%AI10_OpenToVie: (.+)$/mu)![1]!
+	const older = native.match(/^%AI9_OpenToView: (.+)$/mu)![1]!
+	expect(modern.replace(" 0 0 0 2536", " 2536")).toBe(older)
+	const [x, y, zoom] = older.split(" ").slice(0, 3).map(Number) as [
+		number,
+		number,
+		number,
+	]
+	expect(zoom).toBeGreaterThan(0)
+	expect(zoom).toBeLessThanOrEqual(16)
+	expect((width / 2 - x) * zoom).toBeCloseTo(873, 3)
+	expect((height / 2 + y) * zoom).toBeCloseTo(632, 3)
+	expect(width * zoom).toBeLessThanOrEqual(1726)
+	expect(height * zoom).toBeLessThanOrEqual(1244)
+}
+it("centers the initial view at small and wrapped canvas sizes", () => {
+	for (const [boards, width, height] of [
+		[[{ name: "Small", width: 10, height: 10 }], 10, 10],
+		[
+			[
+				{ name: "Wide", width: 16382, height: 120 },
+				{ name: "Next row", width: 400, height: 530 },
+			],
+			16382,
+			686,
+		],
+	] as const) {
+		const { native } = extract(
+			serializePdf(
+				compileIllustratorPdf({
+					artboards: boards,
+					layers: [{ name: "Art", items: [] }],
+				}),
+			),
+		)
+		checkOpeningView(native, width, height)
+	}
+})
 it("keeps the artboard, ordered native layer names and distinct live stories in the saved file", () => {
-	const { native } = extract(editableCoastalGardenPdf())
+	const bytes = editableCoastalGardenPdf()
+	expect(Buffer.from(bytes).toString("latin1")).toContain(
+		"/Creator (Mondrian) /Producer (mondrian.pdf)",
+	)
+	const { native } = extract(bytes)
+	checkOpeningView(native, 612, 672)
+	expect(native).toContain("%AI10_OpenToVie: -165.89189 5.62162 1.85 0 0 0 ")
+	expect(native).toContain("485 -259 m\r485 -238 468 -221 447 -221 C")
 	expect(native).toContain("612 -672 /RealPointRelToROrigin")
 	expect(native.indexOf("(ArtboardArray)")).toBeLessThan(
 		native.indexOf("/Recorded ,"),
@@ -376,6 +433,7 @@ it("shares one native piece across page-tree leaves and offsets paths and storie
 		)
 		expect(refs[0]).toEqual(refs[1])
 		const { native } = extract(serializePdf(pdf))
+		checkOpeningView(native, 456, 160)
 		expect(native).toContain("276 0 /RealPointRelToROrigin")
 		expect(native).toContain("456 -120 /RealPointRelToROrigin")
 		expect(native).toContain("316 -30 m")

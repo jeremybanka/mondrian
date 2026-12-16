@@ -47,10 +47,10 @@ it("loads the codec only for valid browser exports and reproduces the explicit-b
 	const [a, b] = await Promise.all([first, dated])
 	const bytes = serializePdf(a)
 	expect(validatePdf(parsePdf(bytes))).toEqual([])
-	// M89 explicitly writes the baseline rule. This byte regression is
+	// M106 includes the initial view and format marker. This byte regression is
 	// independent of Node's codec and is not a desktop verification.
 	expect(createHash("sha256").update(bytes).digest("hex")).toBe(
-		"b021730f0256c6b00212e3da1621fbb25fabf6cff36303a1baa8ee48b14403f2",
+		"dc6cdf612a83c6fb23e8d7692172357726787faac22256eb5761598e0a8c8a16",
 	)
 	expect(b.id).toEqual(expected.id)
 	expect(b.info).toEqual(expected.info)

@@ -463,6 +463,34 @@ function colorModel(art: ArtworkDocument) {
 		throw new TypeError("Mixed RGB and CMYK process colors require conversion")
 	return cmyk || (!rgb && cmykSpot) ? 2 : 1
 }
+// The 31.0.1 fitted views for 612 × 672 and 1188 × 840 both imply a
+// 1746 × 1264 drawing area inside a 2536 × 1372 reference window.
+// Save a deterministic view of the whole layout, including gaps between
+// artboards. These are screen coordinates, independent of page geometry.
+function openingView({ width, height }: Layout) {
+	const viewportWidth = 1746,
+		viewportHeight = 1264
+	const inset = 10
+	const fit = Math.min(
+		(viewportWidth - 2 * inset) / width,
+		(viewportHeight - 2 * inset) / height,
+	)
+	const zoom = Math.floor(Math.min(fit, 16) * 100) / 100
+	// The origin is the upper left of the view in Y-up artwork points.
+	const x = (width - viewportWidth / zoom) / 2
+	const y = (viewportHeight / zoom - height) / 2
+	const view = [x, y, zoom].map((v) => num(Number(v.toFixed(5)))).join(" ")
+	const window = "2536 1372 26 0 0 12 56 0 0 0 1 1 0 1 1 0 1"
+	// The modern record really is spelled OpenToVie. Leave visibility
+	// and locking to each layer's Lb record, without a view override.
+	return [
+		"%AI17_Begin_Content_if_version_gt:24 4",
+		"%AI10_OpenToVie: " + view + " 0 0 0 " + window,
+		"%AI17_Alternate_Content",
+		"%AI9_OpenToView: " + view + " " + window,
+		"%AI17_End_Versioned_Content",
+	]
+}
 export function nativeArtwork(art: ArtworkDocument, modified: Date) {
 	const model = colorModel(art)
 	const canvas = layout(art)
@@ -482,7 +510,9 @@ export function nativeArtwork(art: ArtworkDocument, modified: Date) {
 	const { width: w, height: h } = canvas
 	const header = [
 		"%!PS-Adobe-3.0 ",
-		"%%Creator: Mondrian",
+		// Illustrator uses the format label to interpret canvas coordinates.
+		// With only "Mondrian", 31.0.1 shifted both ruler axes by 3871.5 pt.
+		"%%Creator: Mondrian (Adobe Illustrator(R) 24.0 compatible)",
 		"%%AI8_CreatorVersion: 31.0.1",
 		"%%For: () ()",
 		"%%Title: " + literal(name),
@@ -509,6 +539,7 @@ export function nativeArtwork(art: ArtworkDocument, modified: Date) {
 		"%AI5_ArtFlags: 0 0 0 1 0 0 1 0 0",
 		"%AI5_TargetResolution: 800",
 		"%AI5_NumLayers: " + art.layers.length,
+		...openingView(canvas),
 		"%%PageOrigin:" + [w / 2 - 400, -h / 2 - 300].join(" "),
 		"%AI9_Flatten: 1",
 		"%AI12_CMSettings: 00.MS",

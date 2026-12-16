@@ -24,9 +24,39 @@ The table covers the semantic PDF builder and its text, graphics and color callb
 
 `compile` and `serialize` remain PDF operations. Augmentation retains the public PDF objects including metadata and image resources. The editable representation does not replicate every PDF concept. Passing a compiled or parsed document also loses the builder’s logical names, grouping and frame declarations.
 
-## Extensions pending desktop checks
+## Opening view and coordinates
 
-Run `node packages/mondrian/examples/illustrator-coverage.ts output` after building. Automated checks inspect decoded native records and render the public pages. The checks below require Illustrator.
+Illustrator 31.0.1 on macOS showed two independent effects on the same 612 × 672 pt Coastal Garden page. Changing the private creator line corrected the Transform coordinates. Adding an explicit view centered the page. The public PDF creator stayed Mondrian throughout.
+
+| Proof | Private creator                   | Saved view | Initial display                      | Sun center X, Y in pt |
+| ----- | --------------------------------- | ---------- | ------------------------------------ | --------------------- |
+| M89   | Mondrian                          | No         | Gray pasteboard at 66.67%            | −3424.5, −3612.5      |
+| M95   | Illustrator compatibility control | No         | Whole page right of center at 66.67% | 447, 259              |
+| M96   | Mondrian                          | Yes        | Centered at 123.33%                  | −3424.5, −3612.5      |
+| M97   | Illustrator compatibility control | Yes        | Centered at 123.33%                  | 447, 259              |
+| M98   | Mondrian 24.0                     | No         | Gray pasteboard at 66.67%            | −3424.5, −3612.5      |
+| M99   | Mondrian with format label        | No         | Whole page right of center at 66.67% | 447, 259              |
+
+All six opened without warnings. Sun remained 76 × 76 pt. The 3,871.5 pt shift on both axes matches half the difference between 16,383 and 8,640 pt canvases. The internal reason Illustrator selects a coordinate convention remains inferred. M100–M105 were conditional diagnostics and were not run.
+
+The exporter writes `%%Creator: Mondrian (Adobe Illustrator(R) 24.0 compatible)` in both private headers. The version is a format marker. It does not establish compatibility with Illustrator 24. The saved view fits the combined bounds of all artboards in a reference window derived from Illustrator saves. Layer visibility and locking remain in the layer records. Augmentation leaves the source PDF’s own creator and public view settings alone.
+
+### Built package retest
+
+All four files opened without warnings, unexpected page clipping or apparent visual regressions on the same setup. The tester closed each without saving.
+
+- **M106** opened centered at 123.33%. Sun measured 76 × 76 pt with center X 447 pt and Y 259 pt. The title was editable, paragraph replacement reflowed and Illustration toggled independently.
+- **M107** showed both complete artboards together on open, with the red West and blue East marks.
+- **M108** opened centered at 479.33% with the complete page, tiles and label visible, Paper locked and Extra hidden.
+- **M109** opened centered with the complete page and both clipped stripe groups visible, including the rotated group.
+
+To reproduce, build the package and run `node packages/mondrian/examples/illustrator-coverage.ts output` with a fresh output directory. M106–M109 correspond to the regenerated M89, M90, M87 and M94 examples respectively. M106’s SHA-256 was `dc6cdf612a83c6fb23e8d7692172357726787faac22256eb5761598e0a8c8a16`.
+
+Across the eight examples, all nine public pages matched their pre-change PDFium renders at 144 dpi. The decoded artwork matched after removing the creator and view changes. Automated checks also cover small artboards and boards wrapped across rows. The desktop tests did not cover those extremes, other window sizes, display scaling, platforms, versions or saving and reopening these four new exports. Exact zoom and framing may vary by workspace.
+
+## Extension test cases
+
+The following checks exercise the generated examples in Illustrator. Their original file numbers identify the designs. Regenerating them now includes the opening view described above.
 
 - M87 uses nested groups, duplicate names, a locked Paper layer and a hidden Extra layer. Show Extra to reveal a third tile. Check the two individual tiles in the inner group and edit the caption.
 - M88 combines bold and italic type in one title, two hard paragraphs in one frame, spaced text with a raised digit, an outlined label and a rotated label. Widen the frame and check the hard return remains.
@@ -40,7 +70,7 @@ The encoding references include [VectorCraft’s editing writer](https://github.
 
 ## Verify a Mondrian PDF in Illustrator
 
-After building the package, run `node packages/mondrian/examples/illustrator-from-pdf.ts` from the repository root with an existing output directory as its argument. Open the two files below directly in Illustrator. Both opened without warnings but initially showed the pasteboard. Use **Fit Artboard** to see the page.
+After building the package, run `node packages/mondrian/examples/illustrator-from-pdf.ts` from the repository root with an existing output directory as its argument. Open the two files below directly in Illustrator. The original M84 and M86 opened without warnings but initially showed the pasteboard. The tester used **Fit Artboard** to see the page. Those checks predate the opening view change.
 
 ### Parsed PDF with live text
 
@@ -63,7 +93,7 @@ The tester discarded the post-reopen edits. These are visual and interactive obs
 
 ## Artwork-first desktop checks
 
-These checks used the original M67. Running `node packages/mondrian/examples/coastal-garden.ts` with an existing output directory now generates the M89 revision of `Coastal Garden - Editable.pdf`. Check the Paper, Illustration and Typography layers, the point labels, the reflowing paragraph and the movable Sun path. Drag the frame edge to check reflow. Editing width in Transform can scale the type.
+These checks used the original M67. Running `node packages/mondrian/examples/coastal-garden.ts` with an existing output directory now generates the M106 revision of `Coastal Garden - Editable.pdf`. Check the Paper, Illustration and Typography layers, the point labels, the reflowing paragraph and the movable Sun path. Drag the frame edge to check reflow. Editing width in Transform can scale the type.
 
 ### Repeated saves
 

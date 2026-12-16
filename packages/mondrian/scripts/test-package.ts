@@ -118,7 +118,7 @@ try {
 import assert from "node:assert/strict"
 import { createPdfDocument, parsePdf, rectangle } from "mondrian.pdf"
 import { inspectPdf } from "mondrian.pdf/inspect"
-import { artworkFromPdf, compileArtworkPdf, compileIllustratorPdf, compileIllustratorPdfAsync, serializeIllustratorScript } from "mondrian.pdf/illustrator"
+import { artworkFromPdf, compileArtworkPdf, compileIllustratorPdf, compileIllustratorPdfAsync, withIllustratorEditing, serializeIllustratorScript } from "mondrian.pdf/illustrator"
 const artwork = {
   artboards: [{ name: "Proof", width: 100, height: 100 }],
   layers: [{ name: "Paper", items: [] }],
@@ -138,6 +138,8 @@ const bytes = pdf.serialize()
 assert.equal(inspectPdf(parsePdf(bytes)).pages.length, 1)
 assert.deepEqual(artworkFromPdf(pdf), artworkFromPdf(parsePdf(bytes)))
 assert.equal(inspectPdf(compileIllustratorPdf(artworkFromPdf(pdf))).pages.length, 1)
+assert.deepEqual(await withIllustratorEditing(pdf), await withIllustratorEditing(pdf.compile()))
+assert.equal(inspectPdf(await withIllustratorEditing(parsePdf(bytes))).pages.length, 1)
 const label = pdf.text({
   name: "Title", at: [5, 60], lines: ["Coastal garden"], leading: 12,
   font: pdf.standardFont("Helvetica"), size: 9,
@@ -182,8 +184,8 @@ async function checkBrowserBundle(consumer: string, editable: boolean) {
 		input,
 		`
  import { createPdfDocument } from "mondrian.pdf"
- import { artworkFromPdf, compileArtworkPdf, serializeIllustratorScript ${editable ? ", compileIllustratorPdfAsync" : ""} } from "mondrian.pdf/illustrator"
- Object.assign(globalThis, { createPdfDocument, artworkFromPdf, compileArtworkPdf, serializeIllustratorScript ${editable ? ", compileIllustratorPdfAsync" : ""} })
+ import { artworkFromPdf, compileArtworkPdf, serializeIllustratorScript ${editable ? ", compileIllustratorPdfAsync, withIllustratorEditing" : ""} } from "mondrian.pdf/illustrator"
+ Object.assign(globalThis, { createPdfDocument, artworkFromPdf, compileArtworkPdf, serializeIllustratorScript ${editable ? ", compileIllustratorPdfAsync, withIllustratorEditing" : ""} })
  `,
 	)
 	const result = await build({

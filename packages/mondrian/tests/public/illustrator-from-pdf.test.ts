@@ -25,6 +25,7 @@ import {
 	compileArtworkPdf,
 	compileIllustratorPdf,
 	serializeIllustratorScript,
+	withIllustratorEditing,
 } from "mondrian.pdf/illustrator"
 import { renderPdf } from "mondrian.pdf/testing"
 
@@ -37,6 +38,7 @@ function pageWith(
 	parts: string[],
 	options: {
 		page?: PdfDictionaryEntries
+		colorSpace?: PdfDictionaryEntries
 		font?: PdfDictionaryEntries
 		form?: PdfDictionaryEntries
 		layerName?: PdfValue
@@ -50,6 +52,7 @@ function pageWith(
 			? undefined
 			: pdf.add(dictionary({ Type: name("OCG"), Name: options.layerName }))
 	const resources = dictionary({
+		ColorSpace: options.colorSpace && dictionary(options.colorSpace),
 		Font: options.font
 			? dictionary({
 					F: pdf.add(
@@ -609,4 +612,50 @@ it("preserves even-odd fill without a stroke and validates both builder fill met
 			pdf.graphics((g) => g[method]("invalid" as "evenodd")),
 		).toThrow(/fill rule/u)
 	}
+})
+
+it("declines unmodeled font metrics, optional-content policies and unsupported operators during augmentation", async () => {
+	const custom = pageWith(["BT /F 10 Tf (A) Tj ET"], {
+		font: { Widths: array(980) },
+	})
+	await expect(
+		withIllustratorEditing(
+			pageWith(["BT /F 12 Tf <0141> Tj ET"], { font: {} }),
+		),
+	).rejects.toThrow(/WinAnsi/u)
+	await expect(withIllustratorEditing(custom)).rejects.toThrow(
+		/custom metrics/u,
+	)
+	const locked = pageWith(["1 1 10 10 re f"], {
+		layerName: asciiTextString("Paper"),
+		visibility: { Locked: array() },
+	})
+	await expect(withIllustratorEditing(locked)).rejects.toThrow(
+		/layer configuration/u,
+	)
+	await expect(
+		withIllustratorEditing(raw("0 0 0 1 k 1 1 10 10 re f")),
+	).rejects.toThrow(/CMYK/u)
+	const source = raw("0.4 g 12 12 18 18 re f", "0.2 G 5 5 m 7 7 l S")
+	const result = await withIllustratorEditing(source)
+	expect(validatePdf(parsePdf(serializePdf(result)))).toEqual([])
+	const streams = (doc: typeof source) =>
+		doc.objects.filter((o) => (o.value as { kind?: string })?.kind === "stream")
+	expect(streams(result).slice(0, 2)).toEqual(streams(source))
+})
+
+it("does not silently replace calibrated colors or lose empty lines", async () => {
+	await expect(
+		withIllustratorEditing(
+			pageWith(["1 0 0 rg 1 2 3 4 re f"], {
+				colorSpace: { DefaultRGB: name("DeviceRGB") },
+			}),
+		),
+	).rejects.toThrow(/default color space/u)
+	const blank = pageWith(["BT /F 10 Tf 13 TL (A) Tj T* () Tj T* (B) Tj ET"], {
+		font: {},
+	})
+	await expect(
+		withIllustratorEditing(blank, { areaText: () => null }),
+	).rejects.toThrow(/blank lines/u)
 })

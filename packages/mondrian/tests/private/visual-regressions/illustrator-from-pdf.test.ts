@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test"
 import {
+	augmentedGarden,
 	compoundProof,
 	gardenFromPdf,
 } from "../../../examples/illustrator-from-pdf.ts"
@@ -8,6 +9,7 @@ import { serializePdf } from "../../../src/index.ts"
 import {
 	artworkFromPdf,
 	compileIllustratorPdf,
+	withIllustratorEditing,
 } from "../../../src/illustrator.ts"
 import { renderPdf } from "../../../src/testing.ts"
 import { visualArtifactOptions } from "./setup.ts"
@@ -30,6 +32,15 @@ it("preserves the reviewed Coastal Garden page through public PDF operators alon
 		editableCoastalGardenPdf(),
 		visualArtifactOptions,
 	)
+	const augmented = await renderPdf(
+		serializePdf(await augmentedGarden()),
+		visualArtifactOptions,
+	)
+	expect(
+		Buffer.from(augmented.pages[0]!.pixels).equals(
+			Buffer.from(baseline.pages[0]!.pixels),
+		),
+	).toBe(true)
 	const result = await renderPdf(
 		serializePdf(compileIllustratorPdf(art)),
 		visualArtifactOptions,
@@ -49,6 +60,15 @@ it("keeps the inner contour painted only under nonzero winding", async () => {
 		visualArtifactOptions,
 	)
 	const before = await renderPdf(source.serialize(), visualArtifactOptions)
+	const augmented = await renderPdf(
+		serializePdf(await withIllustratorEditing(source)),
+		visualArtifactOptions,
+	)
+	expect(
+		Buffer.from(augmented.pages[0]!.pixels).equals(
+			Buffer.from(before.pages[0]!.pixels),
+		),
+	).toBe(true)
 	const after = await renderPdf(output, visualArtifactOptions)
 	expect(
 		Buffer.from(after.pages[0]!.pixels).equals(

@@ -29,6 +29,7 @@ interface Context {
 	board: ArtworkDocument["artboards"][number]
 	artboard: number
 	options: PdfArtworkOptions
+	editing: boolean
 	emit: (item: ArtworkItem, group?: PdfDictionary) => void
 	resolve: (v: PdfValue | undefined) => Value
 	field: (v: PdfDictionary | PdfStream | undefined, key: string) => Value
@@ -77,6 +78,16 @@ function fontName(ctx: Context, font: Value) {
 		)
 	const name = pdfValueName(ctx.field(font, "BaseFont"))
 	if (!name) throw new TypeError("Missing BaseFont")
+	if (
+		ctx.editing &&
+		(name !== "Helvetica" ||
+			pdfValueName(ctx.field(font, "Subtype")) !== "Type1" ||
+			ctx.field(font, "Widths") ||
+			ctx.field(font, "FontDescriptor"))
+	)
+		throw new TypeError(
+			"Editable PDF text requires standard Helvetica without custom metrics",
+		)
 	return mappedFont(name, ctx.options)
 }
 export function mappedFont(name: string, options: PdfArtworkOptions) {
@@ -265,6 +276,14 @@ export function drawContent(
 	group?: PdfDictionary,
 	depth = 0,
 ) {
+	if (ctx.editing) {
+		const spaces = ctx.field(resources, "ColorSpace")
+		if (
+			isKind(spaces, "dictionary") &&
+			["DefaultGray", "DefaultRGB"].some((key) => ctx.field(spaces, key))
+		)
+			throw new TypeError("Unsupported default color space override")
+	}
 	const stack: State[] = []
 	const marked: (PdfDictionary | undefined)[] = []
 	let state: State = inherited ? { ...inherited, matrix } : initialState(matrix)
@@ -430,7 +449,7 @@ export function drawContent(
 					break
 				case "BT":
 					if (text) throw new TypeError("Nested BT")
-					text = new PdfText()
+					text = new PdfText(ctx.editing)
 					break
 				case "ET":
 					active().finish(ctx.board, ctx.artboard, ctx.options, (item) =>

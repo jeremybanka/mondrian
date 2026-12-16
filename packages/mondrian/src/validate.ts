@@ -1373,7 +1373,7 @@ function markUnreachableObjects(
 	}
 }
 
-function collectReferences(
+export function collectReferences(
 	value: PdfValue | PdfStream,
 	result: PdfReference[],
 	visited: Set<object>,

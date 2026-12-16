@@ -105,6 +105,15 @@ export function registerOptionalContentGroups(
 	documentGroups.set(document, references)
 }
 
+/** Keep builder handles valid when adding objects without renumbering any OCGs. */
+export function inheritOptionalContentGroups(
+	from: PdfDocument,
+	to: PdfDocument,
+) {
+	const refs = documentGroups.get(from)
+	if (refs) registerOptionalContentGroups(to, refs)
+}
+
 export function optionalContentReference(
 	document: PdfDocument,
 	group: PdfOptionalContentGroup | PdfReference,

@@ -33,27 +33,31 @@ export function prepareIllustratorPdf(
 	options: IllustratorPdfOptions,
 ) {
 	const pdf = compileArtworkPdf(artwork, { fonts: { ArialMT: "Helvetica" } })
+	return {
+		pdf,
+		title: artwork.artboards[0]!.name,
+		...prepareNative(artwork, options),
+	}
+}
+
+export function prepareNative(
+	artwork: ArtworkDocument,
+	options: IllustratorPdfOptions,
+) {
 	const modified = options.modified ?? new Date(0)
 	const timestamp = dateString(modified)
 	const { native, meta } = nativeArtwork(artwork, modified)
 	return {
-		pdf,
 		timestamp,
-		title: artwork.artboards[0]!.name,
 		native: ascii(native),
 		meta: ascii(meta),
 	}
 }
-export function assembleIllustratorPdf(
-	{
-		pdf,
-		timestamp,
-		title,
-		native,
-		meta,
-	}: ReturnType<typeof prepareIllustratorPdf>,
+export function appendIllustratorPiece(
+	pdf: PdfDocument,
+	{ timestamp, meta }: ReturnType<typeof prepareNative>,
 	frame: Uint8Array,
-): PdfDocument {
+) {
 	const compressed = concatBytes(ascii("%AI24_ZStandard_Data"), frame)
 	const objects = [...pdf.objects]
 	let last = objects.reduce((n, o) => Math.max(n, o.objectNumber), 0)
@@ -61,15 +65,6 @@ export function assembleIllustratorPdf(
 		objects.push(indirectObject(++last, value))
 		return reference<T>(last)
 	}
-	const pageIndex = objects.findIndex(
-		({ value }) =>
-			value != null &&
-			typeof value === "object" &&
-			value.kind === "dictionary" &&
-			isPage(value),
-	)
-	const page = objects[pageIndex]!
-	const entries = (page.value as PdfDictionary).entries
 	// The marker is part of block one. NumBlock counts compressed streams.
 	const count = Math.ceil(compressed.length / blockSize)
 	const data: Record<string, PdfReference> = {}
@@ -91,6 +86,24 @@ export function assembleIllustratorPdf(
 		}),
 	)
 	const piece = add(dictionary({ LastModified: timestamp, Private: payload }))
+	return { objects, piece, add }
+}
+
+export function assembleIllustratorPdf(
+	plan: ReturnType<typeof prepareIllustratorPdf>,
+	frame: Uint8Array,
+): PdfDocument {
+	const { pdf, timestamp, title, native } = plan
+	const { objects, piece, add } = appendIllustratorPiece(pdf, plan, frame)
+	const pageIndex = objects.findIndex(
+		({ value }) =>
+			value != null &&
+			typeof value === "object" &&
+			value.kind === "dictionary" &&
+			isPage(value),
+	)
+	const page = objects[pageIndex]!
+	const entries = (page.value as PdfDictionary).entries
 	objects[pageIndex] = indirectObject(
 		page.objectNumber,
 		dictionary({

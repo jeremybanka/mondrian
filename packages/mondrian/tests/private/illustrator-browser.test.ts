@@ -9,10 +9,12 @@ import {
 	compileArtworkPdf,
 	compileIllustratorPdfAsync,
 	serializeIllustratorScript,
+	withIllustratorEditing,
 } from "../../src/illustrator-browser.ts"
 import {
 	compileIllustratorPdf,
 	compileIllustratorPdfAsync as nodeExport,
+	withIllustratorEditing as nodeEditing,
 } from "../../src/illustrator.ts"
 import { compressIllustratorData } from "../../src/illustrator/zstd.ts"
 
@@ -33,7 +35,10 @@ it("loads the codec only for valid browser exports and reproduces the desktop-te
 	await expect(
 		compileIllustratorPdfAsync({ ...garden, artboards: [] }),
 	).rejects.toThrow(/artboards/u)
+	await expect(withIllustratorEditing(graph)).rejects.toThrow(/explicit frame/u)
 	expect(loaded).not.toHaveBeenCalled()
+	const options = { areaText: () => null }
+	const augmented = withIllustratorEditing(graph, options)
 	const modified = new Date("2026-01-05T07:23:45Z")
 	const expected = compileIllustratorPdf(garden, { modified })
 	const first = compileIllustratorPdfAsync(garden)
@@ -50,6 +55,9 @@ it("loads the codec only for valid browser exports and reproduces the desktop-te
 	expect(b.id).toEqual(expected.id)
 	expect(b.info).toEqual(expected.info)
 	expect(serializePdf(await compileIllustratorPdfAsync(garden))).toEqual(bytes)
+	expect(serializePdf(await augmented)).toEqual(
+		serializePdf(await nodeEditing(graph, options)),
+	)
 	expect(loaded).toHaveBeenCalledTimes(1)
 })
 

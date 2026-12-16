@@ -12,21 +12,33 @@ import {
 	compileArtworkPdf,
 	compileIllustratorPdf,
 	serializeIllustratorScript,
+	withIllustratorEditing,
+	type IllustratorEditingOptions,
 } from "mondrian.pdf/illustrator"
 import { editableCoastalGarden } from "./coastal-garden.ts"
 
 // Supply the original paragraph geometry, which isn't recorded in the PDF.
 // The other text objects are individual point labels.
-export function gardenFromPdf() {
+const gardenFrames: IllustratorEditingOptions = {
+	areaText: ({ lines }) =>
+		lines.length > 1
+			? { width: 422, height: 112, firstBaseline: 12.17, flow: "reflow" }
+			: null,
+}
+
+function gardenSource() {
 	const source = compileArtworkPdf(editableCoastalGarden, {
 		fonts: { ArialMT: "Helvetica" },
 	})
-	return artworkFromPdf(parsePdf(serializePdf(source)), {
-		areaText: ({ lines }) =>
-			lines.length > 1
-				? { width: 422, height: 112, firstBaseline: 12.17, flow: "reflow" }
-				: null,
-	})
+	return parsePdf(serializePdf(source))
+}
+
+export function augmentedGarden() {
+	return withIllustratorEditing(gardenSource(), gardenFrames)
+}
+
+export function gardenFromPdf() {
+	return artworkFromPdf(gardenSource(), gardenFrames)
 }
 
 // The two shapes have the same winding. Only the even-odd fill has a hole.
@@ -67,6 +79,14 @@ export function compoundProof() {
 
 if (import.meta.main) {
 	const directory = process.argv[2] ?? "."
+	await writeFile(
+		join(directory, "M84-augmented-garden.pdf"),
+		serializePdf(await augmentedGarden()),
+	)
+	await writeFile(
+		join(directory, "M85-augmented-compound.pdf"),
+		serializePdf(await withIllustratorEditing(compoundProof())),
+	)
 	for (const [name, artwork] of [
 		["M82-bridged-garden", gardenFromPdf()],
 		["M83-compound", artworkFromPdf(compoundProof())],

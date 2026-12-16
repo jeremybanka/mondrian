@@ -49,6 +49,12 @@ const winAnsi = new TextDecoder("windows-1252")
 // A BT/ET object may contain unrelated point labels. Only explicit line
 // advances with matching style and spacing can share a frame.
 export class PdfText {
+	private readonly editing: boolean
+
+	constructor(editing: boolean) {
+		this.editing = editing
+	}
+
 	private matrix: Matrix = identity
 	private lines: Line[] = []
 	private positioned = true
@@ -75,6 +81,11 @@ export class PdfText {
 		const last = this.lines.at(-1)
 		const size = state.size * a
 		const text = winAnsi.decode(bytes)
+		if (
+			this.editing &&
+			bytes.some((b) => b < 32 || [127, 129, 141, 143, 144, 157].includes(b))
+		)
+			throw new TypeError("Unsupported WinAnsi control or undefined character")
 		const same =
 			last &&
 			last.font === state.font &&
@@ -134,6 +145,12 @@ export class PdfText {
 							flow: "reflow" as const,
 						}
 					: null
+			if (this.editing) {
+				if (frame === undefined)
+					throw new TypeError("areaText must return a frame or null")
+				if (lines.some((line) => !line.trim()))
+					throw new TypeError("Editable text cannot preserve blank lines")
+			}
 			if (frame) {
 				emit({
 					...frame,

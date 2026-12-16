@@ -7,6 +7,8 @@ import {
 	editableCoastalGardenPdf,
 } from "../../examples/coastal-garden.ts"
 import {
+	createPdfDocument,
+	rectangle,
 	name,
 	parsePdf,
 	rgb,
@@ -19,6 +21,7 @@ import {
 } from "../../src/index.ts"
 import {
 	artworkFromPdf,
+	withIllustratorEditing,
 	compileIllustratorPdf,
 	type ArtworkDocument,
 } from "../../src/illustrator.ts"
@@ -191,4 +194,34 @@ it("writes separate native compound paths with the original fill rules", () => {
 	expect(native.match(/\rb\r\*U\r/gu)).toHaveLength(2)
 	expect(native).toContain("1 XR\r*u\r")
 	expect(native).toContain("0 XR\r*u\r")
+})
+
+it("attaches the named builder story without rebuilding it from anonymous PDF operators", async () => {
+	const pdf = createPdfDocument()
+	const item = pdf.text({
+		name: "Shore note",
+		font: pdf.standardFont("Helvetica"),
+		at: [22, 70],
+		size: 12,
+		leading: 16,
+		lines: ["One line."],
+		frame: { width: 121, height: 36, firstBaseline: 13, flow: "reflow" },
+	})
+	pdf.setPages(
+		pdf.page({
+			mediaBox: rectangle(0, 0, 200, 100),
+			layers: [{ name: "Story", content: [item] }],
+		}),
+	)
+	const { native } = extract(serializePdf(await withIllustratorEditing(pdf)))
+	expect(native).toContain("/XMLUID : (Shore_note)")
+	expect(native).toContain("/ConfiningPath")
+	expect(native).toBe(
+		extract(serializePdf(compileIllustratorPdf(artworkFromPdf(pdf)))).native,
+	)
+	const compiled = extract(
+		serializePdf(await withIllustratorEditing(pdf.compile())),
+	)
+	expect(compiled.native).not.toContain("/ConfiningPath")
+	expect(compiled.native).not.toContain("Shore_note")
 })

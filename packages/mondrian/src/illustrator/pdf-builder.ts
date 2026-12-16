@@ -13,6 +13,7 @@ interface Context {
 	artboard: number
 	matrix: Matrix
 	options: PdfArtworkOptions
+	editing: boolean
 	emit: (item: ArtworkItem, layer?: PdfOptionalContentGroup) => void
 }
 
@@ -107,7 +108,7 @@ export function drawBuilder(
 		if (!authored) state.leading = leading
 		const name = itemName(record.kind === "text" ? authored?.name : record.name)
 		let path = new PdfPath()
-		const text = new PdfText()
+		const text = new PdfText(ctx.editing)
 		for (const op of record.operations) {
 			switch (op.op) {
 				case "fillColor":

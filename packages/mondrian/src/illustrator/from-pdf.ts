@@ -62,6 +62,14 @@ export function artworkFromPdf(
 	source: PdfDocument | PdfDocumentBuilder,
 	options: PdfArtworkOptions = {},
 ): ArtworkDocument {
+	return readArtwork(source, options)
+}
+
+export function readArtwork(
+	source: PdfDocument | PdfDocumentBuilder,
+	options: PdfArtworkOptions,
+	editingTarget?: PdfDocument,
+): ArtworkDocument {
 	const artboards: Board[] = []
 	const layers: Layer[] = []
 	const byGroup = new Map<object, Layer>()
@@ -124,7 +132,14 @@ export function artworkFromPdf(
 			layer.items.push({ ...item, artboard })
 			previous = layer
 		}
-		return { board, artboard, options, emit, matrix }
+		return {
+			board,
+			artboard,
+			options,
+			emit,
+			matrix,
+			editing: editingTarget !== undefined,
+		}
 	}
 	function finish() {
 		if (!layers.length) add("Layer 1")
@@ -173,8 +188,9 @@ export function artworkFromPdf(
 		}
 		return finish()
 	}
-	const doc = "compile" in source ? source.compile() : source
-	throwForPdfErrors(validatePdf(doc))
+	// Editing has already compiled and validated the exact public page to attach to.
+	const doc = editingTarget ?? ("compile" in source ? source.compile() : source)
+	if (!editingTarget) throwForPdfErrors(validatePdf(doc))
 	const resolve = createPdfResolver(doc)
 	const catalog = dictionary(resolve(doc.root))
 	const field = (v: PdfDictionary | PdfStream | undefined, key: string) =>
@@ -184,11 +200,26 @@ export function artworkFromPdf(
 		const groups = field(dictionary(oc), "OCGs")
 		const config = dictionary(field(dictionary(oc), "D"))
 		if (!isKind(groups, "array")) throw new TypeError("Invalid OCG list")
+		if (
+			editingTarget &&
+			(field(dictionary(oc), "Configs") ||
+				["AS", "Locked", "RBGroups", "Intent"].some((key) =>
+					field(config, key),
+				))
+		)
+			throw new TypeError("Unsupported Illustrator layer configuration")
 		const base = pdfValueName(field(config, "BaseState")) ?? "ON"
 		if (base !== "ON" && base !== "OFF")
 			throw new TypeError("Indeterminate layer visibility")
 		for (const entry of groups.items) {
 			const group = dictionary(resolve(entry))
+			if (
+				editingTarget &&
+				(byGroup.has(group) || field(group, "Usage") || field(group, "Intent"))
+			)
+				throw new TypeError(
+					"Unsupported Illustrator layer usage or duplicate layer",
+				)
 			if (field(group, "GTS_Metadata"))
 				throw new TypeError(
 					"Processing-step layers cannot be represented in artwork",
@@ -202,6 +233,11 @@ export function artworkFromPdf(
 			const rank = new Map<Layer, number>()
 			for (const [i, v] of order.items.entries()) {
 				const entry = resolve(v)
+				if (
+					editingTarget &&
+					(!isKind(entry, "dictionary") || !byGroup.has(entry))
+				)
+					throw new TypeError("Expected a flat layer order")
 				if (!isKind(entry, "dictionary")) continue
 				const layer = byGroup.get(entry)
 				if (layer) rank.set(layer, i)

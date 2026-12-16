@@ -81,6 +81,8 @@ await writeFile("hello.pdf", pdf.serialize())
 
 The optional `mondrian.pdf/illustrator` entry point can produce a script, a standard layered PDF or an experimental PDF that opens directly in Illustrator with editable artwork. All three use the same artwork description.
 
+For a standalone `.ai` file, open the editable PDF or run the script in Illustrator, then use **Save As → Adobe Illustrator**. Mondrian generates the editable PDF without Illustrator. It does not write `.ai` files directly.
+
 ```ts
 import { writeFile } from "node:fs/promises"
 import { rgb, serializePdf } from "mondrian.pdf"
@@ -132,7 +134,7 @@ await writeFile("garden-editable.pdf", serializePdf(editable))
 
 ### Experimental editable PDF support
 
-Desktop checks in Illustrator 31.0.1 confirmed editable layers, individual RGB paths, live point labels and area text, including multiple stories, accented text, colored type, fractional sizes and leading, and reflow when dragging a frame edge. Other Illustrator versions are unverified. Check for overflow in Illustrator before distributing a file. See the [desktop verification notes](https://github.com/jeremybanka/mondrian/blob/main/packages/mondrian/docs/illustrator-pdf.md) for the precise checks and limitations.
+Desktop checks in Illustrator 31.0.1 confirmed editable layers, individual RGB paths, live point labels and area text, including multiple stories, accented text, colored type, fractional sizes and leading, and reflow when dragging a frame edge. On macOS, the Coastal Garden example retained editable text and paths through three generations of preserving PDF saves and three generations of PDF-compatible AI saves. Other Illustrator versions and Windows remain unverified. Check for overflow in Illustrator before distributing a file. See the [desktop verification notes](https://github.com/jeremybanka/mondrian/blob/main/packages/mondrian/docs/illustrator-pdf.md) for the precise checks and limitations.
 
 Use one artboard with a printable ASCII name, visible unlocked layers, rectangles, paths, `pointText` and reflowing `areaText`. Layer and item names must be unique across the document and begin with an ASCII letter. Use letters, digits and single spaces. Use `ArialMT` and WinAnsi text. The PDF page draws the supplied lines in Helvetica. For area text, Illustrator joins those lines with spaces and composes the story in the installed Arial face. The frame top is the baseline Y plus `firstBaseline`. Illustrator computes the actual baseline and wrapping from its font metrics. Point labels use 120% leading. Native text engine values are rounded to five decimal places. Unsupported artwork raises an error.
 

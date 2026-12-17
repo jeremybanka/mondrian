@@ -210,7 +210,7 @@ export function drawBuilder(
 				}
 				case "font": {
 					const face = getFontRecord(op.font).baseFont
-					if (face === "Symbol" || face === "ZapfDingbats")
+					if (!face || face === "Symbol" || face === "ZapfDingbats")
 						throw new TypeError("Expected a simple WinAnsi font")
 					state.font = mappedFont(face, ctx.options)
 					state.size = op.size

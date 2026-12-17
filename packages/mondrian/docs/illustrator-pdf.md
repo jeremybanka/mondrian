@@ -118,7 +118,22 @@ Run `node packages/mondrian/examples/illustrator-font-bindings.ts <directory>` a
 | M164-courier.pdf | Courier, Helvetica-Bold     | `49a757112dafe49a579ca2311aaa0d74d5f685663769c46a5acf24fc78909924` |
 | M165-times.pdf   | Times-Roman, Helvetica-Bold | `b86c19e77e06ce6051f2140e8c6dceacfa09cc59d562e35ada8f7f0ed4ccd58c` |
 
-Automated checks compare the public font resources, reviewed PDFium renders, decoded native font names and character-run indices. The two decoded Illustrator streams are identical. The font files are external. The public mapping supplies neither an embedded face nor support for text outside WinAnsi.
+Automated checks compare the public font resources, reviewed PDFium renders, decoded native font names and character-run indices. The two decoded Illustrator streams are identical. The font files are external. These string bindings select WinAnsi substitutes without embedding fonts.
+
+### Embedded public subsets
+
+Run `node packages/mondrian/examples/illustrator-embedded-fonts.ts <directory>` after building. The tests use [Adobe Source Sans 3](https://github.com/adobe-fonts/source-sans) Regular TTF and Bold OTF (CFF1), distributed under the [SIL Open Font License](../tests/public/fixtures/source-sans/LICENSE.txt). `loadIllustratorFont` binds the public page to a licensed static face. This extension applies to artwork compilation. The existing-PDF bridge still rejects embedded custom fonts.
+
+| Proof           | SHA-256                                                            |
+| --------------- | ------------------------------------------------------------------ |
+| M177-widths.pdf | `cfdde811add251f12925ebe9444aec434a7b3f3e3f16edcc69b15cd32005bf62` |
+| M178-mixed.pdf  | `24babccbfe7495641921cd7cdf1bf22cc22cf9702b83efec47724a352c019361` |
+
+**File and render checks.** Both built-package proofs passed qpdf checks. Poppler reported embedded, subsetted CID TrueType and CID Type 0C faces with Unicode maps, and extracted the supplied words including the literal hyphen. PDFium renders were visually reviewed. PDFium can normalize an end-of-line hyphen during extraction, so the test also checks the literal U+002D mapping. The native streams match those of exports with explicit substitutes.
+
+For M177 at 12 pt, HarfBuzz advances from the original files sum to 58.212 pt Regular and 61.284 pt Bold. In the 60 and 63 pt frames starting at X 16 and 108 pt, PDFium reports the expected first origins at 16.894 and 108.858 pt and matches every shaped glyph origin within 0.001 pt. The Helvetica and Helvetica-Bold controls start at 14.662 and 105.828 pt, outside the same frames. These are advances and origins, not measurements of ink clipping.
+
+**Illustrator 31.0.1 on macOS.** M177’s public preview showed two centered single lines. Before installation both native stories were highlighted pink and visibly substituted without a modal warning. Illustrator resolved the fonts dynamically after installation. Both lines remained centered, with Regular and Bold at 12 pt confirmed at the caret and no edit warning. M178 opened with both faces installed, without a warning or missing-font highlight. Widening the frame from about 44 to 80 pt joined black “well-” and teal bold “known” into one centered word without a visible gap. Narrowing restored the two lines. A separate preserving Acrobat 6 / PDF 1.5 save reopened without warning with two lines and repeated the joined line on widening. Post-reopen probes were discarded. These were visual checks, without a byte inspection of the resave or a measured comparison of Illustrator glyph positions. Other versions, Windows and other font families remain unverified.
 
 ## Live text inks
 

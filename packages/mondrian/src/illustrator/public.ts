@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+export { loadIllustratorFont, type IllustratorFont } from "./embedded-font.ts"
 export type {
 	ArtworkDocument,
 	ArtworkItem,

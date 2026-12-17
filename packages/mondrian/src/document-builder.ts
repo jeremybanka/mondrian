@@ -44,6 +44,8 @@ import type {
 import {
 	createCmykImageHandle,
 	createFontHandle,
+	createEncodedFont,
+	type FontWriter,
 	createGraphicsContent,
 	createImageHandle,
 	createRgbImageHandle,
@@ -246,7 +248,7 @@ export function builderSource(builder: PdfDocumentBuilder) {
 	return DocumentBuilder.source(builder)
 }
 
-class DocumentBuilder implements PdfDocumentBuilder {
+export class DocumentBuilder implements PdfDocumentBuilder {
 	readonly #owner = Symbol("PdfDocumentBuilder")
 	readonly #groups: PdfOptionalContentGroup[] = []
 	#optionalConfiguration: PdfOptionalContentConfiguration = { baseState: "ON" }
@@ -375,6 +377,10 @@ class DocumentBuilder implements PdfDocumentBuilder {
 			bbox: options.bbox,
 			matrix: Object.freeze([...matrix]) as typeof matrix,
 		})
+	}
+
+	encodedFont(write: FontWriter): PdfFont {
+		return createEncodedFont(this.#owner, write)
 	}
 
 	standardFont(baseFont: StandardFontName): PdfFont {
@@ -552,14 +558,17 @@ class DocumentBuilder implements PdfDocumentBuilder {
 				throw new TypeError("PDF font belongs to another document builder")
 			}
 
-			const value = dictionary({
-				Type: name("Font"),
-				Subtype: name("Type1"),
-				BaseFont: name(record.baseFont),
-				...(record.baseFont === "Symbol" || record.baseFont === "ZapfDingbats"
-					? {}
-					: { Encoding: name("WinAnsiEncoding") }),
-			})
+			const value = record.write
+				? record.write(objects)
+				: dictionary({
+						Type: name("Font"),
+						Subtype: name("Type1"),
+						BaseFont: name(record.baseFont),
+						...(record.baseFont === "Symbol" ||
+						record.baseFont === "ZapfDingbats"
+							? {}
+							: { Encoding: name("WinAnsiEncoding") }),
+					})
 			const result = objects.add(value)
 			fontReferences.set(font, result)
 			return result

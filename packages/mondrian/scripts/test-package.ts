@@ -118,7 +118,7 @@ try {
 import assert from "node:assert/strict"
 import { createPdfDocument, parsePdf, rectangle, rgb } from "mondrian.pdf"
 import { inspectPdf } from "mondrian.pdf/inspect"
-import { artworkFromPdf, compileArtworkPdf, compileIllustratorPdf, compileIllustratorPdfAsync, withIllustratorEditing, serializeIllustratorScript } from "mondrian.pdf/illustrator"
+import { artworkFromPdf, compileArtworkPdf, compileIllustratorPdf, compileIllustratorPdfAsync, loadIllustratorFont, withIllustratorEditing, serializeIllustratorScript } from "mondrian.pdf/illustrator"
 const artwork = {
   artboards: [{ name: "Proof", width: 100, height: 100 }],
   layers: [{ name: "Paper", items: [] }],
@@ -134,6 +134,11 @@ const customLabel = {
 const custom = { ...artwork, layers: [{ name: "Type", items: [customLabel] }] }
 const bindings = { fonts: { "ExampleSans-Regular": "Helvetica" } }
 assert.deepEqual(await compileIllustratorPdfAsync(custom, bindings), compileIllustratorPdf(custom, bindings))
+const { readFile } = await import("node:fs/promises")
+const source = await loadIllustratorFont(await readFile(${JSON.stringify(join(packageRoot, "tests/public/fixtures/source-sans/SourceSans3-Regular.ttf"))}))
+const embedded = { ...custom, layers: [{ name: "Type", items: [{...customLabel,font:source.postscriptName}] }] }
+const options = {fonts:{[source.postscriptName]:source}}
+assert.deepEqual(await compileIllustratorPdfAsync(embedded, options),compileIllustratorPdf(embedded, options))
 const pdf = createPdfDocument()
 const mark = pdf.graphics(g => g.rectangle(10, 10, 80, 80).fill())
 pdf.setPages(pdf.page({
@@ -196,8 +201,8 @@ async function checkBrowserBundle(consumer: string, editable: boolean) {
 		input,
 		`
  import { createPdfDocument } from "mondrian.pdf"
- import { artworkFromPdf, compileArtworkPdf, serializeIllustratorScript ${editable ? ", compileIllustratorPdfAsync, withIllustratorEditing" : ""} } from "mondrian.pdf/illustrator"
- Object.assign(globalThis, { createPdfDocument, artworkFromPdf, compileArtworkPdf, serializeIllustratorScript ${editable ? ", compileIllustratorPdfAsync, withIllustratorEditing" : ""} })
+ import { artworkFromPdf, compileArtworkPdf, serializeIllustratorScript ${editable ? ", loadIllustratorFont, compileIllustratorPdfAsync, withIllustratorEditing" : ""} } from "mondrian.pdf/illustrator"
+ Object.assign(globalThis, { createPdfDocument, artworkFromPdf, compileArtworkPdf, serializeIllustratorScript ${editable ? ", loadIllustratorFont, compileIllustratorPdfAsync, withIllustratorEditing" : ""} })
  `,
 	)
 	const result = await build({
@@ -210,10 +215,16 @@ async function checkBrowserBundle(consumer: string, editable: boolean) {
 	const chunks = result.output.filter((chunk) => chunk.type === "chunk")
 	for (const chunk of chunks) {
 		assert.doesNotMatch(
-			chunk.code,
+			// Rolldown labels modules with path comments, including restructure/src/Buffer.js.
+			chunk.code.replace(/^\/\/ .*\/restructure\/src\/Buffer\.js$/gmu, ""),
 			/\bBuffer\.|__vite-browser-external|node:(?:crypto|zlib)/u,
 		)
 	}
+	const parsers = chunks.filter((chunk) =>
+		chunk.moduleIds.some((id) => id.includes("/fontkit/")),
+	)
+	assert.equal(parsers.length, editable ? 1 : 0)
+	if (editable) assert(parsers[0]!.isDynamicEntry)
 	const codecs = chunks.filter((chunk) =>
 		chunk.moduleIds.some((id) => id.includes("@hpcc-js/wasm-zstd")),
 	)

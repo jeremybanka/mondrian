@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { StandardFontName } from "../content.ts"
+import { checkFont, type IllustratorFont } from "./embedded-font.ts"
 
 // WinAnsi faces have metric-compatible TrueType counterparts. Keep the
 // PostScript names explicit. Symbol and Dingbats need different charmaps.
 type Face = Exclude<StandardFontName, "Symbol" | "ZapfDingbats">
-export type FontBindings = Readonly<Record<string, Face>>
+export type FontBindings = Readonly<Record<string, Face | IllustratorFont>>
 export const installedFonts: Record<Face, string> = {
 	Helvetica: "ArialMT",
 	"Helvetica-Bold": "Arial-BoldMT",
@@ -32,19 +33,20 @@ function missingFont(font: string) {
 	return new TypeError(
 		'No public PDF face for "' +
 			font +
-			'". Provide a standard substitute in options.fonts.',
+			'". Provide a standard substitute in options.fonts or bind an embedded face.',
 	)
 }
 
 export function publicFace(
 	font: string,
 	bindings?: FontBindings,
-): StandardFontName {
+): StandardFontName | IllustratorFont {
 	if (bindings && Object.hasOwn(bindings, font)) {
 		const face = bindings[font]!
-		if (typeof face !== "string" || !Object.hasOwn(installedFonts, face))
+		if (typeof face === "object" && face) return checkFont(font, face)
+		if (!Object.hasOwn(installedFonts, face))
 			throw new TypeError(
-				"Expected a WinAnsi standard PDF substitute for " + font,
+				"Expected a WinAnsi standard PDF substitute or loaded font for " + font,
 			)
 		return face
 	}

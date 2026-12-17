@@ -141,7 +141,7 @@ For independent groups with the same display name, processing steps or explicit 
 
 Coordinates are points from the lower left. The standalone `rectangle(xMin, yMin, xMax, yMax)` describes page bounds. The builder method `pdf.rectangle({ at, width, height, ... })` paints a shape.
 
-- Use `pdf.text({ ...style, at, text })` for a label or supply `lines` and positive `leading` for explicit lines. The first baseline starts at `at`. The optional `frame` records editing intent. Mondrian checks that the baselines fit. It draws the supplied lines without measuring, wrapping or clipping them. An editor can recompose a `"reflow"` frame or keep hard returns with `"fixed"`.
+- Use `pdf.text({ ...style, at, text })` for a label or supply `lines` and positive `leading` for explicit lines. For framed text, `at` is the left edge at the first baseline. Set `frame.align` to `"left"` (default), `"center"` or `"right"`. Mondrian checks that the baselines fit and positions each supplied line without wrapping or clipping. An editor can recompose a `"reflow"` frame or keep hard returns with `"fixed"`.
 - Share a `PdfTextStyle` or `PdfPaint` by spreading it into several descriptions. Text and shapes take a fill, a stroke or both. For hollow letters use `stroke: { color, width: 1 }` without a fill. Include `fill` to paint the interiors too. Omitting both keeps the default text fill. Text callbacks support `.lineWidth()` and `.lineCap()` alongside `.renderingMode()`. PDF supports gray, RGB, CMYK, spot inks and explicit `paintState`. For curves, give anchors absolute `incoming` and `outgoing` control points. Add `subpaths` and choose `fillRule: "evenodd"` for holes independent of winding.
 - Use `pdf.group({ name: "Heading", content: [title, advice] })` for a logical group with scoped graphics state. Use `pdf.form` when you need a reusable PDF XObject with a bounding box. Place an image from the same builder with `pdf.placeImage({ image, at: [24, 24], width: 96, height: 64 })`.
 - `pdf.transform({ translate: [24, 30], rotate: 30, scale: 2 }, [title])` scales first, rotates counterclockwise in degrees about the local origin, then translates. Scale can also be an `[x, y]` pair. Six-number matrices and the existing text and graphics callbacks remain available.
@@ -163,6 +163,31 @@ The result is a new `PdfDocument`. Mondrian compiles the builder once and derive
 - The exporter keeps the PDF version, document information, IDs, page boxes, content streams, resources and optional content configuration. Each page refers to the same Illustrator editing data through its `PieceInfo` and sets `LastModified`. Serialization writes a new file with new offsets. This does not preserve signed bytes.
 - You can also pass `pdf.compile()` or `parsePdf(bytes)`. The public operators lack item names and frame geometry. Single lines default to point labels. For a multiline run, supply a known frame with `areaText` or explicitly return `null` for separate labels. The live builder’s `frame` takes precedence.
 - Unsupported content rejects the promise. Use PDF 1.3 or later, flat layers and nested artwork groups, solid process or supported spot paths and standard WinAnsi text. Illustrator uses installed fonts and recomposes reflowing stories. Its line breaks and font metrics can differ from the public page. Embedded custom PDF fonts, mixed process color models, arbitrary transparency groups, annotations and existing Illustrator data are among the rejected cases. See [experimental support](#experimental-editable-pdf-support) for naming and text limits.
+
+### Align an editable paragraph and allow a break
+
+Use `frame.align` on the builder or `align` directly on an `areaText` item. The public PDF measures each supplied line using its standard PDF face and spacing. Illustrator gets the original frame and paragraph alignment, so widening the frame can recompose the words around the new center.
+
+```ts
+const heading = pdf.text({
+	at: [20, 70],
+	font: pdf.standardFont("Helvetica"),
+	size: 12,
+	leading: 16,
+	lines: ["well-\u200b", "known"],
+	frame: {
+		width: 44,
+		height: 44,
+		firstBaseline: 14,
+		flow: "reflow",
+		align: "center",
+	},
+})
+```
+
+The PDF shows two centered lines. The editable story contains `well-\u200bknown`. U+200B allows a break after the literal hyphen. It contributes no glyph or advance to the PDF. For a single reference line, use `lines: ["well-\u200bknown"]`. Reflow normally joins lines with a space, but a trailing U+200B already supplies the boundary. Fixed flow always inserts a hard return.
+
+Count UTF-16 units in the joined story for `runs`, including U+200B and excluding the final return. For example, style `well-\u200b` and `known` with lengths 6 and 5. Pass the live builder to `withIllustratorEditing` to keep these editing hints. A compiled public PDF cannot recover the omitted character or infer the original frame from aligned lines. The WinAnsi exception applies only to area text. Point labels and low-level `show` still require encodable text.
 
 ### Start from an artwork description
 
@@ -335,7 +360,7 @@ Use printable ASCII artboard names. Multiple pages share one editing dictionary.
 - **Paths** support solid fills and strokes, and compound contours with nonzero or even-odd winding. Use RGB or CMYK process paint per document. Gray retains its channel. Named path inks need a linear tint from unprinted paper to a CMYK or RGB alternate. CMYK and spot paths support overprint mode 1. ICC-qualified spot alternates and mixed RGB and CMYK process colors are rejected. Print colors require PDF output. No print color accuracy is implied.
 - **Text** supports WinAnsi point labels and area text, mixed font and color runs, horizontal scaling, baseline shift and affine transforms. By default, standard Helvetica, Times and Courier variants use the corresponding Arial, Times New Roman and Courier New PostScript names. Install these fonts before opening the PDF. Use fill, stroke, both or invisible text. Editable strokes support butt, round and square caps, rotation, uniform scaling and positive horizontal character scaling. The text matrix scales the glyphs alone. An outer graphics transform also scales the stroke. Use positive widths and horizontal factors representable to five decimal places, with default joins and miter limits. Hairlines, shear and nonuniform stroke matrices are rejected. Character and word spacing must convert to whole thousandths of an em. Word spacing is encoded as tracking on existing spaces.
 - **Text inks** support linear paper-to-CMYK and paper-to-RGB spot alternates for fills and strokes. Use `spot(ink, tint)`, `.spotFill(ink, tint)` or `.spotStroke(ink, tint)`. For CMYK and spot paints, set `fillOverprint` and `strokeOverprint` independently in `paintState` with `overprintMode: 1`. Nonlinear alternates are supported by ordinary PDF export and rejected for Illustrator editing. For the scope of first-edit checks on area text, see the [paragraph tests](docs/illustrator-pdf.md#independent-area-text-retest). See the [desktop results and example](docs/illustrator-pdf.md#live-text-inks).
-- **Paragraphs** join reference lines with spaces for reflow or with hard returns for fixed flow. Each frame has an explicit fixed first baseline. Point labels use 120% leading. Text engine values use five decimal places. Check recomposition and overflow in Illustrator. See the [tested text cases and limits](docs/illustrator-pdf.md#live-text-strokes-and-spot-alternates).
+- **Paragraphs** support [alignment and optional breaks](#align-an-editable-paragraph-and-allow-a-break). Reflow joins lines with spaces unless the preceding line ends in U+200B. Fixed flow uses hard returns. Each frame has an explicit fixed first baseline. Point labels use 120% leading. Text engine values use five decimal places. Check recomposition and overflow in Illustrator. See the [tested text cases and limits](docs/illustrator-pdf.md#live-text-strokes-and-spot-alternates).
 - **Images** support baseline gray and RGB JPEGs, and eight-bit RGB or CMYK samples with optional straight alpha. Each image has a unit-square placement matrix. The public page keeps its original image streams and profiles. Native image data contains decoded samples. Use one RGB profile or one CMYK destination profile. Per-image intent overrides, conflicting profiles and more than 256 MiB of expanded native samples are rejected. Parsed streams also have decoding limits. M92 and M93 exercised RGB images and alpha on macOS Illustrator 31.0.1. See the [separate ICC assignment checks](docs/illustrator-pdf.md#document-profiles). JSX does not embed images.
 - **Modification dates** for the page and Illustrator artwork default to the Unix epoch for reproducible output. Pass `modified` to set both.
 
@@ -347,7 +372,7 @@ When saving an edited PDF in Illustrator, enable **Preserve Illustrator Editing 
 
 - List layers and items from back to front. Set `visible: false` to hide a layer initially and `locked: true` to lock it in Illustrator. Each artboard becomes a PDF page. Set a top-level item’s zero-based `artboard` index to place it on another board. Groups inherit placement and flatten in PDF.
 - Coordinates are points from the bottom left of the artboard. A rectangle starts at its bottom left. A path uses absolute `at`, `incoming` and `outgoing` coordinates for each anchor, including the closing segment. Shapes accept solid fills and strokes. To make a compound path, add `subpaths` with their own `points` and `closed` flags. All contours share the same paint. Set `fillRule` to `"evenodd"` to alternate filled regions and holes. The default is `"nonzero"`. The PDF graphics builder accepts the same optional rule in `fill()` and `fillAndStroke()`.
-- Use `pointText` for a single label and `areaText` for a paragraph. Both start at the first baseline. `firstBaseline` sets the distance down from the frame top where Illustrator supports it. The PDF draws the supplied lines at the specified leading. Illustrator joins them with spaces for `"reflow"` or inserts hard returns for `"fixed"`. Check the resulting frame for rewrapping or overflow, especially after substituting fonts.
+- Use `pointText` for a single label and `areaText` for a paragraph. Both start at the first baseline. `firstBaseline` sets the distance down from the frame top where Illustrator supports it. The PDF draws the supplied lines at the specified leading. Illustrator recomposes `"reflow"` text or inserts hard returns for `"fixed"`. Check the resulting frame for rewrapping or overflow, especially after substituting fonts.
 - Supply Illustrator PostScript font names. Set `fallbackFonts` on the script serializer to allow substitutions in preference order. The script reports substitutions and stops if no requested face is available. Set `fitFallback: true` on a reflow frame to let Illustrator narrow it when a substitute can reproduce the reference breaks.
 - PDF output supports WinAnsi text with the standard Helvetica, Times and Courier faces. Map other font names explicitly with `fonts`. Font metrics can differ between outputs. JSX supports Unicode independently of the PDF proof.
 

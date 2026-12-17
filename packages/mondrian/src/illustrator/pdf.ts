@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-import type { PdfContent, PdfFont } from "../content.ts"
+import { lineOffset, textAdvance } from "../text-layout.ts"
+import { encodeWinAnsi, type PdfContent, type PdfFont } from "../content.ts"
 import { createPdfDocument, rectangle } from "../document-builder.ts"
 import type { PdfDocument } from "../objects.ts"
 import type {
@@ -8,11 +9,70 @@ import type {
 	ArtworkTextStyle,
 } from "./artwork.ts"
 import { publicFace, type FontBindings } from "./fonts.ts"
-import { validateArtwork } from "./artwork.ts"
+import { lineSeparator, validateArtwork } from "./artwork.ts"
 
 export interface ArtworkPdfOptions {
 	/** Map PostScript names to public PDF substitutes. Editable exports retain the original names in Illustrator. Substitutes can change metrics and appearance. */
 	readonly fonts?: FontBindings
+}
+
+type Frame = Extract<ArtworkItem, { kind: "pointText" | "areaText" }>
+interface Segment {
+	readonly style: ArtworkTextStyle
+	readonly text: string
+}
+
+// Walk native UTF-16 offsets, including separators and marker-only runs.
+// Strip break opportunities only after determining each run's source range.
+function* referenceLines(item: Frame) {
+	const lines = item.kind === "pointText" ? [item.text] : item.lines
+	let offset = 0,
+		runIndex = 0,
+		runStart = 0
+	for (const [i, line] of lines.entries()) {
+		if (i && item.kind === "areaText")
+			offset += lineSeparator(item.flow, lines[i - 1]!).length
+		const parts: Segment[] = []
+		const add = (style: ArtworkTextStyle, text: string) => {
+			parts.push({
+				style,
+				text: item.kind === "areaText" ? text.replaceAll("\u200b", "") : text,
+			})
+		}
+		if (!item.runs) add(item, line)
+		else {
+			let pos = 0
+			while (pos < line.length) {
+				while (runStart + item.runs[runIndex]!.length <= offset)
+					runStart += item.runs[runIndex++]!.length
+				const style = item.runs[runIndex]!
+				const n = Math.min(line.length - pos, runStart + style.length - offset)
+				add(style, line.slice(pos, pos + n))
+				pos += n
+				offset += n
+			}
+		}
+		yield { index: i, parts }
+	}
+}
+
+function referenceOffset(
+	item: Frame,
+	parts: readonly Segment[],
+	fonts?: FontBindings,
+) {
+	if (item.kind !== "areaText" || !item.align || item.align === "left") return 0
+	let advance = 0
+	for (const { text, style } of parts)
+		advance += textAdvance(
+			encodeWinAnsi(text),
+			publicFace(style.font, fonts),
+			style.size,
+			style.characterSpacing,
+			style.wordSpacing,
+			style.horizontalScale,
+		)
+	return lineOffset(item.width, item.align, advance)
 }
 
 /** Lower reference lines and vector geometry through Mondrian's semantic PDF builder. */
@@ -107,36 +167,23 @@ export function compileArtworkPdf(
 					if (item.runs || style.renderingMode)
 						t.renderingMode(style.renderingMode ?? 0)
 				}
-				apply(item.runs?.[0] ?? item)
+				let active: ArtworkTextStyle = item.runs?.[0] ?? item
+				apply(active)
 				if (item.transform) t.setTextMatrix(...item.transform, ...item.at)
 				else t.moveText(...item.at)
 				if (item.kind === "areaText") t.leading(item.leading)
-				const lines = item.kind === "pointText" ? [item.text] : item.lines
-				let offset = 0,
-					runIndex = 0,
-					runStart = 0
-				for (const [i, line] of lines.entries()) {
-					if (i) {
-						t.nextLine()
-						offset++
-					}
-					if (!item.runs) {
-						t.show(line)
-						continue
-					}
-					let pos = 0
-					while (pos < line.length) {
-						while (runStart + item.runs[runIndex]!.length <= offset) {
-							runStart += item.runs[runIndex++]!.length
-							apply(item.runs[runIndex]!)
+				let previousOffset = 0
+				for (const { index, parts } of referenceLines(item)) {
+					if (index) t.nextLine()
+					const x = referenceOffset(item, parts, options.fonts)
+					if (x !== previousOffset) t.moveText(x - previousOffset, 0)
+					previousOffset = x
+					for (const { text, style } of parts) {
+						if (active !== style) {
+							apply(style)
+							active = style
 						}
-						const n = Math.min(
-							line.length - pos,
-							runStart + item.runs[runIndex]!.length - offset,
-						)
-						t.show(line.slice(pos, pos + n))
-						pos += n
-						offset += n
+						t.show(text)
 					}
 				}
 			})

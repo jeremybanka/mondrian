@@ -151,6 +151,7 @@ function encodeRecords(
 		}
 		if (record.kind === "text") {
 			const layout = new Map<string, string>()
+			let previousOffset = 0
 			result += "q\nBT\n"
 			if (record.authored) result += "0 Tc 0 Tw 100 Tz 0 Ts 0 TL\n"
 			for (const operation of record.operations) {
@@ -184,9 +185,15 @@ function encodeRecords(
 					case "nextLine":
 						result += "T*\n"
 						break
-					case "show":
+					case "show": {
+						// T* preserves the previous line's X. Move by the difference.
+						const offset = operation.offset ?? 0
+						if (offset !== previousOffset)
+							result += `${number(offset - previousOffset)} 0 Td\n`
+						previousOffset = offset
 						result += `${encodePdfLiteralString(operation.text)} Tj\n`
 						break
+					}
 				}
 			}
 			// Preserve legacy text layout across fragments, independently of paint.

@@ -18,7 +18,7 @@ import {
 	strokeTransform,
 	strokeTransforms,
 } from "../../examples/illustrator-text-transforms.ts"
-import { extract } from "./fixtures/illustrator-native.ts"
+import { extract, engine } from "./fixtures/illustrator-native.ts"
 import { fontProof } from "../../examples/illustrator-font-bindings.ts"
 import { blackParagraph } from "../../examples/illustrator-area-entry.ts"
 import { alphaProof, typeProof } from "../../examples/illustrator-coverage.ts"
@@ -36,11 +36,9 @@ import {
 	spot,
 	createPdfDocument,
 	rectangle,
-	name,
 	parsePdf,
 	rgb,
 	serializePdf,
-	stream,
 	validatePdf,
 	type PdfDictionary,
 } from "../../src/index.ts"
@@ -51,26 +49,7 @@ import {
 	compileIllustratorPdf,
 	type ArtworkDocument,
 } from "../../src/illustrator.ts"
-import { decodeStructureStream } from "../../src/parser/filters.ts"
 
-function engine(native: string) {
-	const raw = native
-		.split("/AI11TextDocument : /ASCII85Decode ,\r")[1]!
-		.split("~>")[0]!
-	const data = Buffer.from(
-		raw
-			.split("\r")
-			.map((l) => l.slice(1))
-			.join("") + "~>",
-	)
-	return Buffer.from(
-		decodeStructureStream(
-			stream({ Filter: name("ASCII85Decode") }, data),
-			(v) => (typeof v === "object" && v?.kind === "reference" ? undefined : v),
-			0,
-		),
-	).toString("latin1")
-}
 // Both records describe the same upper-left point and scale. Check that
 // the complete layout fits and is centered, including inter-board gaps.
 function checkOpeningView(native: string, width: number, height: number) {

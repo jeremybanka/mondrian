@@ -2,12 +2,34 @@
 import { zstdDecompressSync } from "node:zlib"
 import { expect } from "vite-plus/test"
 import {
+	name,
+	stream,
 	parsePdf,
 	validatePdf,
 	type PdfDictionary,
 	type PdfReference,
 	type PdfStream,
 } from "../../../src/index.ts"
+import { decodeStructureStream } from "../../../src/parser/filters.ts"
+
+export function engine(native: string) {
+	const raw = native
+		.split("/AI11TextDocument : /ASCII85Decode ,\r")[1]!
+		.split("~>")[0]!
+	const data = Buffer.from(
+		raw
+			.split("\r")
+			.map((l) => l.slice(1))
+			.join("") + "~>",
+	)
+	return Buffer.from(
+		decodeStructureStream(
+			stream({ Filter: name("ASCII85Decode") }, data),
+			(v) => (typeof v === "object" && v?.kind === "reference" ? undefined : v),
+			0,
+		),
+	).toString("latin1")
+}
 
 export function extract(file: Uint8Array) {
 	const doc = parsePdf(file)

@@ -7,7 +7,11 @@ import {
 } from "../color.ts"
 import { textString } from "../objects.ts"
 import { editableName, type FontBindings } from "./fonts.ts"
-import type { ArtworkItem, ArtworkTextStyle } from "./artwork.ts"
+import {
+	areaStory,
+	type ArtworkItem,
+	type ArtworkTextStyle,
+} from "./artwork.ts"
 import { formatPdfNumber as point } from "../syntax.ts"
 import { encode85, lines, uuid } from "./native-format.ts"
 
@@ -80,11 +84,8 @@ function characterPaint(color: PdfColor, name: SpotName) {
 	)
 }
 function storyOf(frame: TextFrame) {
-	const text =
-		frame.kind === "areaText"
-			? frame.lines.join(frame.flow === "fixed" ? "\r" : " ")
-			: frame.text
-	if (!text.trim())
+	const text = frame.kind === "areaText" ? areaStory(frame) : frame.text
+	if (!text.replaceAll("\u200b", "").trim())
 		throw new TypeError("Editable Illustrator text must be nonempty")
 	return text + "\r"
 }
@@ -231,6 +232,9 @@ function storyData(
 	function run(style: Dict, length: number) {
 		return fields([0, fields([0, style])], [1, String(length)])
 	}
+	// T102–T104 vary only paragraph alignment within the same frame.
+	const align = frame.kind === "areaText" ? frame.align : undefined
+	const justification = { left: "0", right: "1", center: "2" }[align ?? "left"]
 	const paragraphs = story
 		.slice(0, -1)
 		.split("\r")
@@ -239,7 +243,7 @@ function storyData(
 				fields(
 					[97, id("paragraph-run/" + index + "/" + i)],
 					[0, utf("")],
-					[5, fields([0, "0"], [33, "0"], [35, "0"])],
+					[5, fields([0, justification], [33, "0"], [35, "0"])],
 					[6, "0"],
 				),
 				text.length + 1,

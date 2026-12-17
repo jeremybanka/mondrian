@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { checkAlignment } from "./text-layout.ts"
 import type { PdfColor, PdfPaintState } from "./color.ts"
 import {
 	createGraphicsContent,
@@ -62,6 +63,8 @@ export interface PdfTextStyle {
 	readonly paintState?: PdfPaintState
 }
 export interface PdfTextFrame {
+	/** Align each reference line and the editable paragraph within the frame. Defaults to left. */
+	readonly align?: "left" | "center" | "right"
 	readonly width: number
 	readonly height: number
 	/** Distance from the frame top to the first baseline. */
@@ -71,7 +74,7 @@ export interface PdfTextFrame {
 }
 export type PdfTextOptions = Named &
 	PdfTextStyle & {
-		/** First baseline, in page coordinates. */
+		/** First baseline in page coordinates. For framed text, X is the frame's left edge. */
 		readonly at: PdfPoint
 	} & (
 		| {
@@ -182,6 +185,7 @@ export function textContent(owner: symbol, options: PdfTextOptions) {
 		positive(options.leading, "Leading")
 		if (frame !== undefined) {
 			dimensions(frame)
+			checkAlignment(frame.align)
 			positive(frame.firstBaseline, "First baseline")
 			if (frame.flow !== "fixed" && frame.flow !== "reflow")
 				throw new TypeError("Expected fixed or reflow")
@@ -222,6 +226,7 @@ export function textContent(owner: symbol, options: PdfTextOptions) {
 							height: frame.height,
 							firstBaseline: frame.firstBaseline,
 							flow: frame.flow,
+							...(frame.align === undefined ? {} : { align: frame.align }),
 						}),
 					}),
 		},

@@ -148,9 +148,9 @@ assert.equal(inspectPdf(compileIllustratorPdf(artworkFromPdf(pdf))).pages.length
 assert.deepEqual(await withIllustratorEditing(pdf), await withIllustratorEditing(pdf.compile()))
 assert.equal(inspectPdf(await withIllustratorEditing(parsePdf(bytes))).pages.length, 1)
 const label = pdf.text({
-  name: "Title", at: [5, 60], lines: ["Coastal garden"], leading: 12,
+  name: "Title", at: [5, 60], lines: ["well-\\u200bknown"], leading: 12,
   font: pdf.standardFont("Helvetica"), size: 9,
-  frame: { width: 84, height: 22, firstBaseline: 10, flow: "reflow" },
+  frame: { width: 84, height: 22, firstBaseline: 10, flow: "reflow", align: "center" },
 })
 pdf.setPages(pdf.page({mediaBox: rectangle(0,0,100,100), content: [pdf.group({name: "Notes", content: [label]})]}))
 const group = artworkFromPdf(pdf).layers[0].items[0]
@@ -158,7 +158,12 @@ assert.equal(group.name, "Notes")
 assert.equal(group.items[0].name, "Title")
 assert.equal(group.items[0].kind, "areaText")
 assert.equal(group.items[0].width, 84)
-assert.equal(artworkFromPdf(parsePdf(pdf.serialize())).layers[0].items[0].kind, "pointText")
+assert.equal(group.items[0].align, "center")
+assert.deepEqual(group.items[0].lines, ["well-\\u200bknown"])
+const publicLabel = artworkFromPdf(parsePdf(pdf.serialize())).layers[0].items[0]
+assert.equal(publicLabel.kind, "pointText")
+assert.equal(publicLabel.text, "well-known")
+assert.equal(inspectPdf(await withIllustratorEditing(pdf)).pages.length, 1)
 const response = await fetch(new URL("api/inspect", process.argv[2]), {
   method: "POST", headers: { "Content-Type": "application/pdf" }, body: bytes,
 })

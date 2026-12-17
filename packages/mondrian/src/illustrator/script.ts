@@ -92,6 +92,10 @@ const script = String.raw`#target illustrator
         }
     }
 
+    function separator(spec, line) {
+        return spec.flow === "fixed" ? "\r" : /\u200b$/.test(line) ? "" : " ";
+    }
+
     function frameWidth(spec, face) {
         if (!spec.fitFallback || face.name === spec.font || spec.lines.length < 2) return spec.width;
         // Find the interval where each line fits but the following word does not.
@@ -110,7 +114,7 @@ const script = String.raw`#target illustrator
                 var line = spec.lines[i];
                 min = Math.max(min, measure(line));
                 if (i + 1 < spec.lines.length) {
-                    max = Math.min(max, measure(line + " " + spec.lines[i + 1].split(" ")[0]));
+                    max = Math.min(max, measure(line + separator(spec, line) + spec.lines[i + 1].split(" ")[0]));
                 }
             }
             return min > 0 && min < max ? (min + max) / 2 : spec.width;
@@ -132,7 +136,11 @@ const script = String.raw`#target illustrator
             box.filled = false;
             box.stroked = false;
             frame = doc.textFrames.areaText(box);
-            frame.contents = spec.lines.join(spec.flow === "fixed" ? "\r" : " ");
+            var story = spec.lines[0];
+            for (var j = 1; j < spec.lines.length; j++) {
+                story += separator(spec, spec.lines[j - 1]) + spec.lines[j];
+            }
+            frame.contents = story;
         }
         if (parent.typename === "GroupItem") {
             frame.move(parent, ElementPlacement.PLACEATBEGINNING);
@@ -144,7 +152,8 @@ const script = String.raw`#target illustrator
         character.fillColor = rgb(spec.fill);
         character.tracking = 0;
         var paragraph = range.paragraphAttributes;
-        paragraph.justification = Justification.LEFT;
+        paragraph.justification = spec.align === "center" ? Justification.CENTER :
+            spec.align === "right" ? Justification.RIGHT : Justification.LEFT;
         paragraph.hyphenation = false;
         paragraph.everyLineComposer = false;
         if (spec.kind === "areaText") {
@@ -263,6 +272,7 @@ const artworkFields = [
 	"text",
 	"lines",
 	"flow",
+	"align",
 	"leading",
 	"firstBaseline",
 	"fitFallback",

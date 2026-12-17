@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import { lineOffset, textAdvance } from "./text-layout.ts"
 import type { PdfColorBuilder, PdfColorOperation } from "./color.ts"
 import { colorBuilder } from "./color.ts"
 
@@ -152,6 +153,10 @@ export type PdfTextOperation =
 	| Readonly<{
 			op: "show"
 			text: PdfLiteralString
+			/** Original framed text when the PDF omits break opportunities. */
+			source?: string
+			/** Public displacement from the frame edge, independent of the editable origin. */
+			offset?: number
 	  }>
 	| Readonly<{
 			op: "characterSpacing"
@@ -858,8 +863,8 @@ export function createTextContent(
 
 	const operations: PdfTextOperation[] = []
 	let active = true
-	let hasFont = false
 	let currentFont: PdfFontRecord | undefined
+	let currentSize = 0
 	let builder: PdfTextBuilder
 	const use = (): void => {
 		if (!active) {
@@ -893,8 +898,8 @@ export function createTextContent(
 			assertOwnedBy(record.owner, owner, "font")
 			assertPositiveFinite(size, "PDF font size")
 			operations.push(Object.freeze({ op: "font", font, size }))
-			hasFont = true
 			currentFont = record
+			currentSize = size
 			return builder
 		},
 		moveText(x: number, y: number): PdfTextBuilder {
@@ -939,24 +944,46 @@ export function createTextContent(
 		},
 		show(value: string | PdfLiteralString): PdfTextBuilder {
 			use()
-			if (!hasFont) {
+			if (!currentFont) {
 				throw new Error("PDF text requires a font before text can be shown")
 			}
 			if (
 				typeof value === "string" &&
-				(currentFont?.baseFont === "Symbol" ||
-					currentFont?.baseFont === "ZapfDingbats")
+				(currentFont.baseFont === "Symbol" ||
+					currentFont.baseFont === "ZapfDingbats")
 			) {
 				throw new TypeError(
 					"Symbol and ZapfDingbats text must be supplied as an encoded PDF literal string",
 				)
 			}
 
+			const frame = authored?.frame
+			const source =
+				frame && typeof value === "string" && value.includes("\u200b")
+					? value
+					: undefined
 			const text =
 				typeof value === "string"
-					? literalString(encodeWinAnsi(value))
+					? literalString(
+							encodeWinAnsi(source ? value.replaceAll("\u200b", "") : value),
+						)
 					: copyLiteralString(value)
-			operations.push(Object.freeze({ op: "show", text }))
+			const offset =
+				frame?.align && frame.align !== "left"
+					? lineOffset(
+							frame.width,
+							frame.align,
+							textAdvance(text.bytes, currentFont.baseFont, currentSize),
+						)
+					: 0
+			operations.push(
+				Object.freeze({
+					op: "show",
+					text,
+					...(source && { source }),
+					...(offset && { offset }),
+				}),
+			)
 			return builder
 		},
 		characterSpacing(value: number): PdfTextBuilder {
@@ -1203,7 +1230,7 @@ function createContentHandle(record: PdfContentRecord): PdfContent {
 	return content
 }
 
-function encodeWinAnsi(value: string): Uint8Array {
+export function encodeWinAnsi(value: string): Uint8Array {
 	const bytes: number[] = []
 	for (const character of value) {
 		const codePoint = character.codePointAt(0)!

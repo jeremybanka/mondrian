@@ -13,8 +13,10 @@ import {
 	type PdfBlendingSpace,
 	type PdfOutputIntent,
 } from "../print-image.ts"
+import { checkAlignment } from "../text-layout.ts"
 import { parseJpeg } from "../content.ts"
 import type {
+	PdfTextFrame,
 	PdfMatrix,
 	PdfPoint,
 	PdfPathAnchor,
@@ -55,7 +57,7 @@ export interface ArtworkTextStyle {
 	readonly strokeCap?: "butt" | "round" | "square"
 }
 export interface ArtworkTextRun extends ArtworkTextStyle {
-	/** UTF-16 length, counting one separator between lines. */
+	/** Length in UTF-16 code units in the joined story, including U+200B. */
 	readonly length: number
 }
 interface TypeStyle extends ArtworkTextStyle {
@@ -99,7 +101,9 @@ export type ArtworkItem = { readonly name?: string } & (
 	| (TypeStyle &
 			Flow & {
 				readonly kind: "areaText"
-				/** Reference lines for PDF. Illustrator receives either spaces or hard returns between them. */
+				/** Paragraph alignment within the frame. The baseline origin stays at its left edge. */
+				readonly align?: NonNullable<PdfTextFrame["align"]>
+				/** Reflow joins with a space unless the preceding line ends in U+200B. Fixed uses hard returns. */
 				readonly lines: readonly string[]
 				readonly leading: number
 				readonly width: number
@@ -128,6 +132,18 @@ export interface ArtworkDocument {
 	}[]
 	/** Back to front, shared across artboards. */
 	readonly layers: readonly ArtworkLayer[]
+}
+
+export function lineSeparator(flow: Flow["flow"], line: string) {
+	return flow === "fixed" ? "\r" : line.endsWith("\u200b") ? "" : " "
+}
+
+export function areaStory(frame: Extract<ArtworkItem, { kind: "areaText" }>) {
+	return frame.lines
+		.map((line, i) =>
+			i ? lineSeparator(frame.flow, frame.lines[i - 1]!) + line : line,
+		)
+		.join("")
 }
 
 function check(
@@ -358,7 +374,8 @@ function validateItem(item: ArtworkItem, path: string, depth: number) {
 					)
 					count += run.length
 				}
-				check(count === lines.join(" ").length, path, "runs covering all text")
+				const story = item.kind === "areaText" ? areaStory(item) : item.text
+				check(count === story.length, path, "runs covering all text")
 			}
 			if (
 				item.transform &&
@@ -376,6 +393,7 @@ function validateItem(item: ArtworkItem, path: string, depth: number) {
 				)
 			}
 			if (item.kind === "areaText") {
+				checkAlignment(item.align)
 				check(
 					item.flow === "reflow" || item.flow === "fixed",
 					path + ".flow",

@@ -6,6 +6,10 @@ import {
 	coastalGardenScript,
 } from "../../examples/coastal-garden.ts"
 import { parsePdf, rgb, validatePdf } from "../../src/index.ts"
+import {
+	roundedClips,
+	compoundClips,
+} from "../../examples/illustrator-vector-clips.ts"
 import { compoundProof } from "../../examples/illustrator-from-pdf.ts"
 import {
 	artworkFromPdf,
@@ -19,6 +23,7 @@ function execute(source: string, installed = "DejaVuSans") {
 	const shapes: object[] = []
 	const frames: { contents: string }[] = []
 	const groups: object[] = []
+	const selections: object[][] = []
 	const boards = [{ artboardRect: [-306, 336, 306, -336] }]
 	const layers: ReturnType<typeof container>[] = []
 	function container(typename: string) {
@@ -86,6 +91,7 @@ function execute(source: string, installed = "DejaVuSans") {
 	}
 	layer()
 	const doc = {
+		selection: null as object[] | null,
 		artboards: Object.assign(boards, {
 			add(artboardRect: number[]) {
 				const board = { artboardRect }
@@ -106,6 +112,14 @@ function execute(source: string, installed = "DejaVuSans") {
 	}
 	const app = {
 		coordinateSystem: "user",
+		executeMenuCommand(command: string) {
+			expect(command).toBe("makeMask")
+			const selected = doc.selection!
+			selections.push(selected)
+			const group = { ...container("GroupItem"), clipped: true }
+			groups.push(group)
+			for (const entry of selected) Object.assign(entry, { parent: group })
+		},
 		documents: { add: () => doc },
 		redraw() {},
 		textFonts: {
@@ -130,8 +144,74 @@ function execute(source: string, installed = "DejaVuSans") {
 		ElementPlacement: { PLACEATBEGINNING: "front" },
 	})
 	expect(app.coordinateSystem).toBe("user")
-	return { alerts, boards, frames, layers, groups, shapes }
+	return { alerts, boards, frames, layers, groups, shapes, selections }
 }
+
+it("builds unpainted JSX masks above the children, preserving handles and winding", () => {
+	for (const [art, rules] of [
+		[roundedClips(), [false, false]],
+		[compoundClips(), [true, false, false]],
+	] as const) {
+		const { groups, shapes, alerts, selections } = execute(
+			serializeIllustratorScript(art),
+		)
+		expect(alerts).toEqual([])
+		const multi = rules.length === 3
+		expect(selections).toHaveLength(multi ? 3 : 0)
+		for (const selection of selections)
+			expect(selection).toMatchObject([
+				{ name: "Panel" },
+				{ name: "Stripe" },
+				{ typename: "CompoundPathItem" },
+			])
+		const masks = shapes.filter(
+			(s) => "evenodd" in s && "filled" in s && !s.filled,
+		)
+		expect(masks).toMatchObject(
+			rules.map((evenodd) => ({
+				...(multi ? {} : { clipping: true }),
+				closed: true,
+				filled: false,
+				stroked: false,
+				evenodd,
+			})),
+		)
+		expect(groups.filter((g) => "clipped" in g)).toHaveLength(rules.length)
+		expect(masks[0]).toHaveProperty(
+			"pathPoints.0.leftDirection",
+			[-280.62741699796953, -316],
+		)
+	}
+	const art = roundedClips()
+	const matrix = execute(
+		serializeIllustratorScript({
+			...art,
+			layers: [
+				{
+					name: "Legacy",
+					items: [
+						{
+							kind: "group",
+							clip: [10, 2, 4, 20, 30, 40],
+							items: art.layers[0]!.items,
+						},
+					],
+				},
+			],
+		}),
+	)
+	expect(matrix.alerts).toEqual([])
+	expect(matrix.shapes.at(-1)).toMatchObject({
+		closed: true,
+		clipping: true,
+		pathPoints: [
+			{ anchor: [-276, -296] },
+			{ anchor: [-266, -294] },
+			{ anchor: [-262, -274] },
+			{ anchor: [-272, -276] },
+		],
+	})
+})
 
 it("aligns JSX area paragraphs without inserting a space after a zero-width boundary", () => {
 	const items = (["left", "center", "right"] as const).map((align) => ({

@@ -286,7 +286,11 @@ export type PdfContainerContentRecord = {
 	readonly owner: symbol
 	readonly content: readonly PdfContent[]
 } & (
-	| { readonly kind: "group"; readonly name?: string }
+	| {
+			readonly kind: "group"
+			readonly name?: string
+			readonly clip?: import("./authoring.ts").PdfPathGeometry
+	  }
 	| {
 			readonly kind: "optional-content"
 			readonly group: import("./optional-content.ts").PdfOptionalContentGroup

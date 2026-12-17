@@ -78,6 +78,48 @@ const script = String.raw`#target illustrator
         return shape;
     }
 
+    function compound(parent, spec) {
+        var group = parent.compoundPathItems.add();
+        var first = path(group, spec);
+        for (var i = 0; i < spec.subpaths.length; i++) path(group, spec.subpaths[i]);
+        return { item: group, first: first };
+    }
+
+    // GroupItem.clipped rejects a CompoundPathItem at the top (error 9046).
+    // Run Illustrator's Make Clipping Mask on just this group's siblings.
+    function compoundClip(parent, spec) {
+        var members = [];
+        for (var i = 0; i < spec.items.length; i++) members.push(draw(parent, spec.items[i]));
+        var mask = compound(parent, spec.clip);
+        mask.first.filled = mask.first.stroked = false;
+        mask.first.evenodd = spec.clip.fillRule === "evenodd";
+        members.push(mask.item);
+        doc.selection = members;
+        app.executeMenuCommand("makeMask");
+        var group = mask.item.parent;
+        doc.selection = null;
+        if (group.typename !== "GroupItem" || !group.clipped)
+            throw new Error("Illustrator did not create a compound clipping group");
+        return group;
+    }
+
+    function clipGroup(item, spec) {
+        var mask;
+        if (spec.points) {
+            mask = path(item, spec);
+            mask.evenodd = spec.fillRule === "evenodd";
+        } else {
+            var m = spec;
+            mask = item.pathItems.add();
+            mask.setEntirePath([point([m[4],m[5]]),point([m[4]+m[0],m[5]+m[1]]),
+                point([m[4]+m[0]+m[2],m[5]+m[1]+m[3]]),point([m[4]+m[2],m[5]+m[3]])]);
+            mask.closed = true;
+        }
+        mask.filled = mask.stroked = false;
+        mask.clipping = true;
+        item.clipped = true;
+    }
+
     function paint(shape, spec) {
         if (spec.fillRule || spec.subpaths) shape.evenodd = spec.fillRule === "evenodd";
         shape.filled = !!spec.fill;
@@ -173,32 +215,25 @@ const script = String.raw`#target illustrator
 
     function draw(parent, spec) {
         var item;
-        if (spec.kind === "group") {
+        if (spec.kind === "group" && spec.clip && spec.clip.subpaths && spec.clip.subpaths.length) {
+            item = compoundClip(parent, spec);
+        } else if (spec.kind === "group") {
             item = parent.groupItems.add();
             for (var i = 0; i < spec.items.length; i++) draw(item, spec.items[i]);
-            if (spec.clip) {
-                var m = spec.clip;
-                var mask = item.pathItems.add();
-                mask.setEntirePath([point([m[4],m[5]]),point([m[4]+m[0],m[5]+m[1]]),
-                    point([m[4]+m[0]+m[2],m[5]+m[1]+m[3]]),point([m[4]+m[2],m[5]+m[3]])]);
-                mask.closed = true;
-                mask.filled = mask.stroked = false;
-                mask.clipping = true;
-                item.clipped = true;
-            }
+            if (spec.clip) clipGroup(item, spec.clip);
         } else if (spec.kind === "pointText" || spec.kind === "areaText") {
             item = text(parent, spec);
         } else if (spec.kind === "path" && spec.subpaths && spec.subpaths.length) {
-            item = parent.compoundPathItems.add();
-            var first = path(item, spec);
-            for (var j = 0; j < spec.subpaths.length; j++) path(item, spec.subpaths[j]);
-            paint(first, spec);
+            var result = compound(parent, spec);
+            item = result.item;
+            paint(result.first, spec);
         } else {
             item = spec.kind === "path" ? path(parent, spec) :
                 rectangle(parent, spec.at, spec.width, spec.height);
             paint(item, spec);
         }
         if (spec.name) item.name = spec.name;
+        return item;
     }
 
     var previous = app.coordinateSystem;

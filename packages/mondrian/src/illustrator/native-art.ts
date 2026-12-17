@@ -3,6 +3,8 @@ import type { FontBindings } from "./fonts.ts"
 import { parseJpeg } from "../content.ts"
 import { ascii } from "../objects.ts"
 import { iccColorSpace, assertCmykProfile, sameBytes } from "../icc.ts"
+import { mapGeometry } from "../authoring.ts"
+import { isClipMatrix } from "./artwork.ts"
 import { point } from "./pdf-path.ts"
 import { raster } from "./images.ts"
 import type { PdfColor } from "../color.ts"
@@ -10,7 +12,6 @@ import type {
 	ArtworkDocument,
 	ArtworkItem,
 	ArtworkAnchor,
-	ArtworkContour,
 	ArtworkPoint,
 } from "./artwork.ts"
 import { formatPdfNumber as num } from "../syntax.ts"
@@ -247,14 +248,6 @@ function layers(
 			x + board.x,
 			y + (h - board.height - board.y),
 		]
-		const contour = (part: ArtworkContour) => ({
-			closed: part.closed,
-			points: part.points.map((p) => ({
-				at: shift(p.at),
-				...(p.incoming ? { incoming: shift(p.incoming) } : {}),
-				...(p.outgoing ? { outgoing: shift(p.outgoing) } : {}),
-			})),
-		})
 		const uid = identifier(it.name ?? "Item " + serial)
 		if (it.kind === "image")
 			return (
@@ -268,25 +261,38 @@ function layers(
 			if (it.clip) {
 				// Illustrator consumes the mask last in a q/Q group. W marks
 				// the closed, unpainted path, independently of the child paint.
-				const matrix = it.clip
-				const points = [
-					[0, 0],
-					[1, 0],
-					[1, 1],
-					[0, 1],
-				].map(([x, y]) => ({ at: shift(point(matrix, x!, y!)) }))
+				const clip = it.clip
+				const boundary = isClipMatrix(clip)
+					? {
+							closed: true,
+							points: [
+								[0, 0],
+								[1, 0],
+								[1, 1],
+								[0, 1],
+							].map(([x, y]) => ({ at: shift(point(clip, x!, y!)) })),
+							subpaths: [],
+							fillRule: "nonzero",
+						}
+					: mapGeometry(clip, shift)
+				const parts = [boundary, ...(boundary.subpaths ?? [])]
+				const mask = parts.flatMap((part) => [
+					...pathGeometry(part.points, true, h),
+					"h",
+					"W",
+					"n",
+				])
 				return (
 					lines("q") +
 					children +
 					lines(
 						"0 Ae",
 						"1 Ap",
-						"4 As",
-						...appearance,
-						...pathGeometry(points, true, h),
-						"h",
-						"W",
-						"n",
+						boundary.points.length + " As",
+						appearance[0]!,
+						appearance[1]!,
+						boundary.fillRule === "evenodd" ? "1 XR" : "0 XR",
+						...(parts.length > 1 ? ["*u", ...mask, "*U"] : mask),
 						"Q",
 						...identity(uid),
 						"9 () XW",
@@ -307,8 +313,7 @@ function layers(
 				? { ...it, at: shift(it.at) }
 				: {
 						...it,
-						...contour(it),
-						...(it.subpaths ? { subpaths: it.subpaths.map(contour) } : {}),
+						...mapGeometry(it, shift),
 					},
 			h,
 			uid,

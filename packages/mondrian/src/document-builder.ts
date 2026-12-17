@@ -2,6 +2,8 @@
 
 import {
 	transformMatrix,
+	checkClip,
+	mapGeometry,
 	itemName,
 	pathContent,
 	rectangleContent,
@@ -411,9 +413,11 @@ export class DocumentBuilder implements PdfDocumentBuilder {
 		return createCmykImageHandle(this.#owner, data)
 	}
 
-	group({ name, content }: PdfGroupOptions): PdfContent {
+	group({ name, content, clip }: PdfGroupOptions): PdfContent {
+		if (clip !== undefined) checkClip(clip)
 		return createContainerContent({
 			kind: "group",
+			...(clip && { clip: mapGeometry(clip, ([x, y]) => [x, y]) }),
 			owner: this.#owner,
 			content,
 			...itemName(name),

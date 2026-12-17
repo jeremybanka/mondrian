@@ -10,7 +10,7 @@ import type {
 } from "./artwork.ts"
 import { createSubset, type IllustratorFont } from "./embedded-font.ts"
 import { publicFace, type FontBindings } from "./fonts.ts"
-import { lineSeparator, validateArtwork } from "./artwork.ts"
+import { lineSeparator, validateArtwork, isClipMatrix } from "./artwork.ts"
 
 export interface ArtworkPdfOptions {
 	/** Bind PostScript names to loaded subsets or explicit standard substitutes. Editable exports retain the original names in Illustrator. Substitutes can change metrics and appearance. */
@@ -106,6 +106,8 @@ export function compileArtworkPdf(
 		if (item.kind === "group") {
 			const children = item.items.flatMap(lower)
 			if (!item.clip || !children.length) return children
+			if (!isClipMatrix(item.clip))
+				return [pdf.group({ clip: item.clip, content: children })]
 			// A Form clips in local coordinates. Undo its matrix on the
 			// children, whose positions already include the source transform.
 			const [a, b, c, d, e, f] = item.clip

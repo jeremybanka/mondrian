@@ -26,11 +26,36 @@ The table covers the semantic PDF builder and its text, graphics and color callb
 
 ### Remaining builder limits
 
-- **Text.** Symbol and ZapfDingbats need separate encoding support. The exporter requires installed matching faces, valid WinAnsi text, representable tracking and positive frame geometry. Reflow uses installed metrics and may overset. Blank paragraphs need fixed flow. Check first text entry and reflow on the target Illustrator version. Live text strokes need solid, positive widths representable at five decimals, default joins and default miter limits. Use horizontal character scaling for width changes. Nonuniform and sheared stroke matrices are rejected. Parsed multiline text needs explicit frame intent.
+- **Text.** Symbol and ZapfDingbats need separate encoding support. The exporter requires installed matching faces, valid WinAnsi text (plus U+200B in area frames), representable tracking and positive frame geometry. Reflow uses installed metrics and may overset. Blank paragraphs need fixed flow. Check first text entry and reflow on the target Illustrator version. Live text strokes need solid, positive widths representable at five decimals, default joins and default miter limits. Use horizontal character scaling for width changes. Nonuniform and sheared stroke matrices are rejected. Parsed multiline text needs explicit frame intent.
 - **Color.** The PDF builder can describe mode 0 overprint, nonlinear or non-paper tint transforms, gray and ICC-qualified RGB spot alternates, and mixtures of process models. The editable target has no verified faithful mapping for them. Active overprinting requires mode 1 and CMYK or spot paint. See [document profiles](#document-profiles) for assignment checks. Printed appearance is unverified.
 - **Geometry and layers.** Limits include the 16,382 pt canvas, device hairlines, nonuniform or sheared strokes, processing-step groups, incompatible layer orders and groups crossing layer boundaries. Form instances expand independently. The editable document does not preserve a shared Form definition or PDF page-tree hierarchy. PDF visibility locks and Illustrator artwork locks have different semantics.
 - **Images.** The exporter uses embedded samples and supports a single compatible RGB source profile or CMYK destination. Explicit per-image rendering intents, incompatible profiles and more than 256 MiB of expanded native image samples are rejected. The [prepared raster proof](#document-profiles) covers one explicit conversion.
 - **Document scope.** PDF metadata and IDs stay on the public side. Editing requires PDF 1.3 or later. Signed or interactive-form documents, pages with annotations, existing Illustrator data and arbitrary object-builder operators are outside this authoring target. JSX has a separate, narrower feature set. Windows, other Illustrator releases and exhaustive combinations remain unverified.
+
+## Area alignment and optional breaks
+
+[Issue #409](https://github.com/jeremybanka/mondrian/issues/409) uses a 200 × 100 pt artboard, one 60 × 44 pt frame, 12 pt type and 16 pt leading. The [authoring example](../README.md#align-an-editable-paragraph-and-allow-a-break) shows how to supply a narrower two-line reference while keeping the same editable story.
+
+### Illustrator-authored controls
+
+T102–T105 were authored in Illustrator 31.0.1 on macOS and saved as preserving PDF 1.5 files. The decoded confining path has its top left at (19.90799, 15.85714) pt measured from the artboard top left, with a 60 × 44 pt frame. The public baselines are at Y 70.1431 pt from the bottom. T102 left, T103 center and T104 right set field 0 in the paragraph run’s field 5 dictionary to 0, 2 and 1 respectively. Their public X origins are 19.9082, 20.2305 and 20.5527 pt. The frame itself stays in place.
+
+T105 has the centered setting and the same public origin as T103. Its decoded UTF-16 story is `well-\u200bknown\r`, with bytes `00 2D 20 0B 00 6B` at the boundary. Both paragraph and character lengths increase from 11 to 12 including the final return. Illustrator’s public page uses adjusted word spacing and a positioned text array. Mondrian omits U+200B from the drawn text after slicing the source runs. These are file observations. The controls were not separately tested after reopening.
+
+### Generated proofs
+
+After building, run `node packages/mondrian/examples/illustrator-paragraphs.ts <directory>` with an existing directory. The proofs use no specimen data. The first, second and fourth use the artwork API. The third uses the live PDF builder and `withIllustratorEditing`.
+
+All four opened without observed warnings in Illustrator 31.0.1 on macOS. The originals were preserved.
+
+| Proof          | Desktop observation                                                                                                                                                                                                                                                                                              |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M173 alignment | Three two-line “Coastal / light” frames appeared left, center and right aligned. Dragging the middle frame’s right edge wider centered one line in the widened frame. Narrowing restored two centered lines. The guide stayed fixed.                                                                             |
+| M174 break     | Both single-line words appeared identical with one hyphen and no visible gap. Entering the right story, which contains U+200B, showed a caret without a warning or layout change.                                                                                                                                |
+| M175 narrow    | The centered 44 pt frame showed “well- / known”. Widening to about 80 pt produced one centered word. Returning to about 44 pt restored two centered lines. A separate Acrobat 6 / PDF 1.5 copy with Preserve Illustrator Editing enabled reopened without an observed warning and repeated the reflow both ways. |
+| M176 runs      | Black regular “well-” and teal bold “known” appeared in one frame. The first k showed Arial Bold 12 pt and teal fill. Inserting X after kn produced teal bold “knXown” and kept the line centered.                                                                                                               |
+
+Automated checks compare public page commands for plain and marked words across all twelve standard WinAnsi faces, verify individual glyph advances, inspect native alignment, source characters and style boundaries, and compare four reviewed PDFium renders. The public PDF uses supplied lines. Illustrator chooses its own breaks with installed fonts. The M175 resave check establishes observed behavior, without a byte comparison of the resave. Other fonts, fixed-flow alignment, transformed alignment, JSX host behavior, other Illustrator versions and Windows lack desktop verification for these cases.
 
 ## Document profiles
 

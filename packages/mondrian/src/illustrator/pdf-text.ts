@@ -6,6 +6,7 @@ import type {
 	ArtworkTextRun,
 	ArtworkTextStyle,
 } from "./artwork.ts"
+import { lineSeparator } from "./artwork.ts"
 import type { PdfColor } from "../color.ts"
 import {
 	concat,
@@ -108,7 +109,7 @@ export class PdfText {
 		this.next = advance
 	}
 
-	show(bytes: Uint8Array, state: TextState) {
+	show(bytes: Uint8Array, state: TextState, source?: string) {
 		if (!state.font) throw new TypeError("Text has no font")
 		const [a, b, c, d, x, y] = concat(state.matrix, this.matrix)
 		const scale = Math.sqrt(Math.abs(a * d - b * c))
@@ -146,7 +147,7 @@ export class PdfText {
 					}
 				: {}),
 		}
-		const text = winAnsi.decode(bytes)
+		const text = source ?? winAnsi.decode(bytes)
 		if (
 			this.editing &&
 			bytes.some((b) => b < 32 || [127, 129, 141, 143, 144, 157].includes(b))
@@ -225,7 +226,9 @@ export class PdfText {
 								run.length +
 								Number(
 									i < part.length - 1 &&
-										j === Math.max(0, line.runs.length - 1),
+										j === Math.max(0, line.runs.length - 1) &&
+										frame &&
+										lineSeparator(frame.flow, line.text).length > 0,
 								),
 						}),
 					),

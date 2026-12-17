@@ -125,13 +125,45 @@ function execute(source: string, installed = "DejaVuSans") {
 		CoordinateSystem: { DOCUMENTCOORDINATESYSTEM: "document" },
 		DocumentColorSpace: { RGB: "rgb" },
 		StrokeCap: { ROUNDENDCAP: "round" },
-		Justification: { LEFT: "left" },
+		Justification: { LEFT: "left", CENTER: "center", RIGHT: "right" },
 		FirstBaselineType: { BASELINEFIXED: "fixed" },
 		ElementPlacement: { PLACEATBEGINNING: "front" },
 	})
 	expect(app.coordinateSystem).toBe("user")
 	return { alerts, boards, frames, layers, groups, shapes }
 }
+
+it("aligns JSX area paragraphs without inserting a space after a zero-width boundary", () => {
+	const items = (["left", "center", "right"] as const).map((align) => ({
+		kind: "areaText" as const,
+		align,
+		at: [10, 60] as const,
+		width: 44,
+		height: 60,
+		firstBaseline: 14,
+		font: "DejaVuSans",
+		size: 12,
+		fill: rgb(0, 0, 0),
+		leading: 16,
+		flow: "reflow" as const,
+		lines: ["well-\u200b", "known", "title"],
+	}))
+	const { frames, alerts } = execute(
+		serializeIllustratorScript({
+			artboards: coastalGarden.artboards,
+			layers: [{ name: "Text", items }],
+		}),
+	)
+	expect(alerts).toEqual([])
+	expect(frames).toMatchObject(
+		items.map(({ align }) => ({
+			contents: "well-\u200bknown title",
+			textRange: {
+				paragraphAttributes: { justification: align, hyphenation: false },
+			},
+		})),
+	)
+})
 
 it("creates editable Coastal Garden artwork in the same order and at the same baselines as the proof", async () => {
 	const source = coastalGardenScript()

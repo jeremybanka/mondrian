@@ -229,7 +229,7 @@ export function drawBuilder(
 					text.move(0, -state.leading, true)
 					break
 				case "show":
-					text.show(op.text.bytes, state)
+					text.show(op.text.bytes, state, op.source)
 					break
 				case "characterSpacing":
 				case "wordSpacing":
@@ -267,6 +267,7 @@ export function drawBuilder(
 							height: frame.height * scale,
 							firstBaseline: frame.firstBaseline * scale,
 							flow: frame.flow,
+							...(frame.align && { align: frame.align }),
 						}),
 					}
 				: ctx.options

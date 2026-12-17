@@ -50,6 +50,49 @@ const contour: PdfContour = {
 	],
 }
 
+it("retains authored alignment, the left frame edge and zero-width opportunities under a transform", async () => {
+	const pdf = createPdfDocument()
+	const font = pdf.standardFont("Courier")
+	const label = {
+		font,
+		size: 10,
+		at,
+		lines: ["a\u200bb", "c"],
+		leading: 12,
+		frame: { ...frame, align: "right" as const },
+	} satisfies PdfTextOptions
+	const text = pdf.text(label)
+	label.lines[0] = "changed"
+	label.frame.width = 1
+	pdf.setPages(
+		pdf.page({ mediaBox, content: [pdf.transform({ scale: 2 }, [text])] }),
+	)
+	const source = artworkFromPdf(pdf)
+	expect(source.layers[0]!.items).toMatchObject([
+		{
+			kind: "areaText",
+			align: "right",
+			at: [20, 80],
+			width: 240,
+			lines: ["a\u200bb", "c"],
+			leading: 24,
+		},
+	])
+	const result = await withIllustratorEditing(pdf)
+	expect(validatePdf(result)).toEqual([])
+	const bytes = Buffer.from(serializePdf(result)).toString("latin1")
+	expect(bytes).toContain("108 0 Td\n(ab) Tj\nT*\n6 0 Td\n(c) Tj")
+	const invalid: PdfTextFrame = {
+		...frame,
+		// @ts-expect-error Full justification needs spacing and last-line policies.
+		align: "justify",
+	}
+	expect(() => pdf.text({ ...label, frame: invalid })).toThrow(/alignment/u)
+	expect(() => pdf.text({ at, font, size: 10, text: "a\u200bb" })).toThrow(
+		/U\+200B/u,
+	)
+})
+
 it("keeps named editable items, exact scaled frames and nested groups without compiling or leaking metadata", async () => {
 	const pdf = createPdfDocument()
 	const style: PdfTextStyle = {

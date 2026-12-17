@@ -1,6 +1,6 @@
 # Editable Illustrator PDF verification
 
-**Desktop coverage is limited to Adobe Illustrator 31.0.1 on macOS.** The tests below distinguish what a person could edit in Illustrator from what automated checks established about the PDF and its embedded artwork.
+**Desktop checks used Illustrator on macOS.** The profile checks below used Illustrator 2027. The earlier editing and viewport tests used 31.0.1. The tests below distinguish what a person could edit in Illustrator from what automated checks established about the PDF and its embedded artwork.
 
 - `withIllustratorEditing(pdf)` retains the public page of a supported Mondrian builder or PDF document and adds native Illustrator artwork to the page’s `PieceInfo`. The parsed PDF and live builder examples each passed one preserving PDF save and reopen.
 - `compileIllustratorPdfAsync(artwork)` and the synchronous Node.js `compileIllustratorPdf(artwork)` generate both representations from an artwork description. The Coastal Garden example passed three successive PDF saves and three successive PDF-compatible AI saves in separate runs.
@@ -27,10 +27,62 @@ The table covers the semantic PDF builder and its text, graphics and color callb
 ### Remaining builder limits
 
 - **Text.** Symbol and ZapfDingbats need separate encoding support. The exporter requires installed matching faces, valid WinAnsi text, representable tracking and positive frame geometry. Reflow uses installed metrics and may overset. Blank paragraphs need fixed flow. Check first text entry and reflow on the target Illustrator version. Live text strokes need solid, positive widths representable at five decimals, default joins and default miter limits. Use horizontal character scaling for width changes. Nonuniform and sheared stroke matrices are rejected. Parsed multiline text needs explicit frame intent.
-- **Color.** The PDF builder can describe mode 0 overprint, nonlinear or non-paper tint transforms, gray and ICC-qualified RGB spot alternates, and mixtures of process models. The editable target has no verified faithful mapping for them. Active overprinting requires mode 1 and CMYK or spot paint. Native profile assignment and print appearance remain unverified.
+- **Color.** The PDF builder can describe mode 0 overprint, nonlinear or non-paper tint transforms, gray and ICC-qualified RGB spot alternates, and mixtures of process models. The editable target has no verified faithful mapping for them. Active overprinting requires mode 1 and CMYK or spot paint. See [document profiles](#document-profiles) for assignment checks. Printed appearance is unverified.
 - **Geometry and layers.** Limits include the 16,382 pt canvas, device hairlines, nonuniform or sheared strokes, processing-step groups, incompatible layer orders and groups crossing layer boundaries. Form instances expand independently. The editable document does not preserve a shared Form definition or PDF page-tree hierarchy. PDF visibility locks and Illustrator artwork locks have different semantics.
-- **Images.** The exporter uses embedded samples and supports a single compatible RGB source profile or CMYK destination. Explicit per-image rendering intents, incompatible profiles and more than 256 MiB of expanded native image samples are rejected. CMYK image appearance and profile behavior still need desktop checks.
+- **Images.** The exporter uses embedded samples and supports a single compatible RGB source profile or CMYK destination. Explicit per-image rendering intents, incompatible profiles and more than 256 MiB of expanded native image samples are rejected. The [prepared raster proof](#document-profiles) covers one explicit conversion.
 - **Document scope.** PDF metadata and IDs stay on the public side. Editing requires PDF 1.3 or later. Signed or interactive-form documents, pages with annotations, existing Illustrator data and arbitrary object-builder operators are outside this authoring target. JSX has a separate, narrower feature set. Windows, other Illustrator releases and exhaustive combinations remain unverified.
+
+## Document profiles
+
+`documentProfile` assigns ICC bytes to native artwork. It is independent of the PDF output intent and image source profiles. Omission writes no Illustrator profile record. Assignment requires matching process models and byte-identical profiles where the PDF already declares a destination or tagged RGB data. A gray-only or spot-only document with no specified process space can take its model from the assignment.
+
+### Automated and file checks
+
+The writer places the original ICC bytes in the native document’s `/NotRecorded` dictionary using `AI12 Document Profile Size` and `AI12 Document Profile Data`. An independent comparison reproduced the ASCII85 encoding of the Illustrator-saved M67 P2 RGB record byte for byte, including the 80-source-byte row boundaries. The synthetic coated and uncoated examples from [#403](https://github.com/jeremybanka/mondrian/issues/403) reproduced their original output with assignment omitted. With assignment enabled, each decoded profile matched its respective PDF destination. Removing just the profile records recovered the same 2,822-byte native artwork in both cases.
+
+Run `node packages/mondrian/examples/illustrator-profiles.ts <directory>` after building. The directory must already exist. An optional next argument supplies another CMYK profile and produces `custom-assigned.pdf`. No external profiles are needed for the automated suite.
+
+| Proof            | Native profile    | Check                                                                                                                                                                   |
+| ---------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M166 output only | None              | Public CRPC6 output intent alone                                                                                                                                        |
+| M167 assigned    | CGATS21_CRPC6.icc | Same swatches and public profile as M166                                                                                                                                |
+| M168 RGB         | uRGB              | One tagged RGB pixel with a matching RGB blending space                                                                                                                 |
+| M169 CRPC3       | CGATS21_CRPC3.icc | M167 with both profiles replaced by the unmodified [ICC registry CRPC3 profile](https://registry.color.org/profile-registry/CGATS21_CRPC3), using the optional argument |
+| M172 prepared    | CGATS21_CRPC6.icc | M167 plus a separate converted CMYK image on Raster                                                                                                                     |
+
+The public CMYK proof has three swatches in order. The first uses 20/40/60/10 process ink. The second and third use one TestInk separation at 25% and 100% with a linear 0/100/50/0 alternate. Only the solid has fill overprint enabled, in mode 1. Automated checks inspect the public operators and rendered plate samples, decompress the private blocks and compare native paint instructions. M166 and M167 have identical PDFium pixels. M172 converts a tagged RGB pixel (16, 136, 149) to CMYK bytes (200, 44, 74, 44) using relative colorimetric intent with black point compensation. It keeps the swatches and image independently represented.
+
+### Illustrator 2027 on macOS
+
+M166–M169 opened directly without opening or recovery warnings. The settings were North America General Purpose 2, CMYK Preserve Numbers (Ignore Linked Profiles), RGB Preserve Embedded Profiles, working spaces U.S. Web Coated (SWOP) v2 and sRGB, and missing-profile and mismatch prompts off.
+
+M166 showed **Don’t Color Manage**. M167, M168 and M169 selected **Profile** in **Edit → Assign Profile**, but the dropdown displayed the working space. **Save Adobe PDF → Output** distinguished the document profile from the working space and showed Document CMYK CGATS21_CRPC6.icc, Document RGB uRGB and Document CMYK CGATS21_CRPC3.icc respectively.
+
+M167 was saved separately with Preserve Illustrator Editing Capabilities, No Conversion and Include All Profiles. Reopening retained the assignment and Document CMYK CGATS21_CRPC6.icc. The reported saved ICC payload matched all 3,462,316 bytes (SHA-256 `4ea462ebcc80e2376ebf4a72bd118d1ba92c638edcd718e3c051c3a185586063`). Inspection of the saved public content and decoded native data confirmed the process numbers, single named ink, alternate, both tints and overprint settings. These initial ink checks were structural.
+
+**M167 manual supplement, Illustrator 31.0.1 on macOS.** The tester independently reopened `M167-assigned.pdf` and the existing `M167-preserving.pdf` without opening warnings. The Color and Attributes panels showed identical readings in both files.
+
+| Patch   | Color           | Overprint Fill |
+| ------- | --------------- | -------------- |
+| Process | C20 M40 Y60 K10 | Off            |
+| Quarter | TestInk 25%     | Off            |
+| Solid   | TestInk 100%    | On             |
+
+The three patches looked the same by eye across the two files. The tester closed both without saving. This check included no print or colorimetric measurements. The M166 and M168 profile observations, M167 save settings and profile verification come from the earlier run and were not repeated.
+
+Both original synthetic FOGRA controls were unmanaged. With assignment enabled, **Edit → Assign Profile** selected **Profile** and directly named Coated FOGRA39 (ISO 12647-2:2004) and Uncoated FOGRA29 (ISO 12647-2:2004) respectively.
+
+M172 opened without a warning, with **Profile** selected and Document CMYK CGATS21_CRPC6.icc in the PDF Output panel. A separate preserving save with No Conversion and Include All Profiles reopened with the same document profile, all four squares and both Raster and Inks visible. Reported inspection of the saved file found matching ICC bytes and the exact pixel `C8 2C 4A 2C` in both representations. Illustrator wrote the public image with `/ICCBased` and `/Intent /RelativeColorimetric`. The saved native artwork retained the 20/40/60/10 process fill, both TestInk tints and overprint on the solid only. This checks preservation of an explicitly converted pixel, without establishing general support for importing Illustrator’s resaved image dictionaries.
+
+### Desktop check procedure
+
+Open each file directly. Record the Illustrator version, color policies and any mismatch dialog. Inspect **Edit → Assign Profile** and cancel without assigning anything. Confirm the document profile label separately in **Save Adobe PDF → Output** and cancel. Select each swatch and check Color, Swatches and Attributes. Confirm the document model, single named spot, both tints and Overprint Fill. In M172, hide Raster and check that only the fourth square disappears. For each assigned CMYK proof, move a path, save a separate PDF with **Preserve Illustrator Editing Capabilities** and profile inclusion enabled, close and reopen. Repeat the checks and inspect the saved PDF’s output intent and separations independently. Record any conversion or profile omission by the save preset separately.
+
+M168, M169 and both FOGRA assignments were checked on open only. The M167 and M172 preserving saves establish the reported profile and artwork checks without a deliberate pre-save edit. File inspection alone cannot establish application behavior. Windows, other releases and color policies, printed color accuracy and exhaustive combinations remain unverified.
+
+### Preparing mixed inputs
+
+`prepareCmykImage` converts a tagged RGB raster before placement, leaving vector artwork and layers alone. The vector-only test explicitly selects visible optional content, then calls `preparePdfForPrint` with an sRGB assumption for untagged RGB, destination blending, preserved spots and preserved process numbers before `withIllustratorEditing`. Selecting optional content resolves layer visibility and loses the original layer structure. Use this path only if that trade-off is acceptable and the prepared operators are supported. Prepared PDF images can carry an explicit `/Intent` that the editable importer rejects. Prefer converting the individual raster before authoring when you need an editable image. Direct mixed process models, ICC-qualified RGB spot alternates, nonlinear tints and active overprint mode 0 still fail explicitly.
 
 ## Custom PostScript names in artwork
 

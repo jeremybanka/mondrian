@@ -237,6 +237,46 @@ Choose one of the twelve standard WinAnsi Helvetica, Times or Courier faces for 
 
 This option applies when compiling from artwork. `withIllustratorEditing` keeps an existing PDF’s page and resources unchanged. The separate `artworkFromPdf` import mapping runs in the opposite direction, from PDF BaseFont to Illustrator name.
 
+### Assign an Illustrator document profile
+
+A PDF output intent describes the printing condition. Illustrator also stores a profile for its editable document. Supply the original ICC bytes as `documentProfile` to `compileIllustratorPdf`, `compileIllustratorPdfAsync` or `withIllustratorEditing` to set that profile explicitly. Omit the option to leave the native profile unassigned, even if the PDF has an output intent.
+
+```ts
+import { serializePdf } from "mondrian.pdf"
+import { compileIllustratorPdfAsync } from "mondrian.pdf/illustrator"
+
+// pressProfile contains the printer's CMYK ICC bytes.
+const editable = await compileIllustratorPdfAsync(
+	{
+		...artwork,
+		blendingSpace: "DeviceCMYK",
+		outputIntent: { identifier: printingCondition, profile: pressProfile },
+	},
+	{ documentProfile: pressProfile },
+)
+const bytes = serializePdf(editable)
+```
+
+Assignment leaves the process numbers, spot definitions, tints, overprint and image samples alone. Use one compatible RGB or CMYK profile per document. CMYK requires an output profile. The supplied bytes must match any existing CMYK output intent, RGB blending profile or tagged RGB image profile. The exporter checks the ICC header and tag bounds up to 16 MiB. It does not check every ICC tag or predict a particular Illustrator color policy. Check assignment in **Edit → Assign Profile** and verify the document profile label under **Save Adobe PDF → Output**. Illustrator 2027 on macOS showed the working space in the assignment dropdown even when a different document profile was active. Inspect the actual plates before delivery. See [profile proofs and limits](docs/illustrator-pdf.md#document-profiles).
+
+To include a tagged RGB raster in CMYK artwork, explicitly convert just that image before placing it. In Node.js, `prepareCmykImage` accepts PNG/JPEG bytes or decoded `PdfRgbImageData`. It keeps straight alpha separate and honors the tagged rendering intent unless you override it. The default intent for unmarked images is relative colorimetric.
+
+```ts
+import { prepareCmykImage } from "mondrian.pdf/print"
+
+const source = await prepareCmykImage(taggedRgb, {
+	destinationProfile: pressProfile,
+	blackPointCompensation: true,
+})
+const image = {
+	kind: "image",
+	matrix: [80, 0, 0, 80, 290, 20],
+	source,
+} as const
+```
+
+Place `image` alongside the original CMYK paths and named inks. Use the same `pressProfile` for the output intent and native assignment. The [example](examples/illustrator-profiles.ts) shows the complete workflow. For mixed vector paint, see the [explicit print preparation policy](docs/mixed-color-print.md) and [editable import limits](docs/illustrator-pdf.md#document-profiles). Direct mixed RGB/CMYK editing remains unsupported.
+
 ### Export an editable PDF in a browser
 
 Use the bytes from the `withIllustratorEditing` example above to create a browser download. If you already have an `ArtworkDocument`, use `compileIllustratorPdfAsync(artwork)` to generate a new PDF from it. Both APIs return a promise of a `PdfDocument`.
@@ -296,7 +336,7 @@ Use printable ASCII artboard names. Multiple pages share one editing dictionary.
 - **Text** supports WinAnsi point labels and area text, mixed font and color runs, horizontal scaling, baseline shift and affine transforms. By default, standard Helvetica, Times and Courier variants use the corresponding Arial, Times New Roman and Courier New PostScript names. Install these fonts before opening the PDF. Use fill, stroke, both or invisible text. Editable strokes support butt, round and square caps, rotation, uniform scaling and positive horizontal character scaling. The text matrix scales the glyphs alone. An outer graphics transform also scales the stroke. Use positive widths and horizontal factors representable to five decimal places, with default joins and miter limits. Hairlines, shear and nonuniform stroke matrices are rejected. Character and word spacing must convert to whole thousandths of an em. Word spacing is encoded as tracking on existing spaces.
 - **Text inks** support linear paper-to-CMYK and paper-to-RGB spot alternates for fills and strokes. Use `spot(ink, tint)`, `.spotFill(ink, tint)` or `.spotStroke(ink, tint)`. For CMYK and spot paints, set `fillOverprint` and `strokeOverprint` independently in `paintState` with `overprintMode: 1`. Nonlinear alternates are supported by ordinary PDF export and rejected for Illustrator editing. For the scope of first-edit checks on area text, see the [paragraph tests](docs/illustrator-pdf.md#independent-area-text-retest). See the [desktop results and example](docs/illustrator-pdf.md#live-text-inks).
 - **Paragraphs** join reference lines with spaces for reflow or with hard returns for fixed flow. Each frame has an explicit fixed first baseline. Point labels use 120% leading. Text engine values use five decimal places. Check recomposition and overflow in Illustrator. See the [tested text cases and limits](docs/illustrator-pdf.md#live-text-strokes-and-spot-alternates).
-- **Images** support baseline gray and RGB JPEGs, and eight-bit RGB or CMYK samples with optional straight alpha. Each image has a unit-square placement matrix. The public page keeps its original image streams and profiles. Native image data contains decoded samples. Use one RGB profile or one CMYK destination profile. Per-image intent overrides, conflicting profiles and more than 256 MiB of expanded native samples are rejected. Parsed streams also have decoding limits. M92 and M93 exercised RGB images and alpha on macOS Illustrator 31.0.1. Profile assignment and CMYK image appearance still need desktop checks. JSX does not embed images.
+- **Images** support baseline gray and RGB JPEGs, and eight-bit RGB or CMYK samples with optional straight alpha. Each image has a unit-square placement matrix. The public page keeps its original image streams and profiles. Native image data contains decoded samples. Use one RGB profile or one CMYK destination profile. Per-image intent overrides, conflicting profiles and more than 256 MiB of expanded native samples are rejected. Parsed streams also have decoding limits. M92 and M93 exercised RGB images and alpha on macOS Illustrator 31.0.1. See the [separate ICC assignment checks](docs/illustrator-pdf.md#document-profiles). JSX does not embed images.
 - **Modification dates** for the page and Illustrator artwork default to the Unix epoch for reproducible output. Pass `modified` to set both.
 
 **Earlier proofs verified in Illustrator 31.0.1 on macOS.** Two `withIllustratorEditing` examples each passed a preserving PDF save and reopen. A Coastal Garden paragraph remained editable, and two filled and stroked compound paths remained independently movable. The compound paths used closed rectangular contours and covered both winding rules. A separate check of the current Coastal Garden export confirmed a centered opening view, correct Sun coordinates, live title and paragraph reflow. Two unequal artboards also opened together in full. The earlier artwork-first Coastal Garden example retained editable text and paths through three generations each of preserving PDF and PDF-compatible AI saves.
@@ -347,7 +387,7 @@ For individual ink proofs, `previewPdfPlates(pdf.compile())` returns a colored `
 
 For cutting and creasing paths, use typed optional-content groups with separate proof visibility and explicit ink-output selection. See [processing-step layers](docs/processing-steps.md) for the supported ISO 19593-1:2026 subset, reusable Forms, and output guarantees.
 
-For PNG cut-outs and JPEG photographs, `prepareCmykImage()` from `mondrian.pdf/print` converts source pixels using the chosen ICC printing profile while preserving alpha. Embed the prepared data with `pdf.image()`; plate previews then use the same CMYK samples as the delivered PDF. See [images for print](docs/print-images.md) for the complete workflow and rendered proofs. For tagged RGB handoff with process/spot paint, use `rgbImage()` and `prepareRgbImage()`; `preparePdfForPrint()` provides explicit CMYK preparation of parsed mixed-color documents. See [mixed-color printing](docs/mixed-color-print.md) for printing policies and extraction boundaries.
+For tagged RGB samples, PNG cut-outs and JPEG photographs, `prepareCmykImage()` from `mondrian.pdf/print` converts source pixels using the chosen ICC printing profile while preserving alpha. Embed the prepared data with `pdf.image()`; plate previews then use the same CMYK samples as the delivered PDF. See [images for print](docs/print-images.md) for the complete workflow and rendered proofs. For tagged RGB handoff with process/spot paint, use `rgbImage()` and `prepareRgbImage()`; `preparePdfForPrint()` provides explicit CMYK preparation of parsed mixed-color documents. See [mixed-color printing](docs/mixed-color-print.md) for printing policies and extraction boundaries.
 
 The runner-neutral `mondrian.pdf/testing` submodule exports `renderPdf()`,
 `checkPdfArtifact()`, and their associated types for other test runners and

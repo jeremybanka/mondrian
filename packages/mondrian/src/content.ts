@@ -7,8 +7,7 @@ import type { PdfLiteralString } from "./objects.ts"
 import { literalString } from "./objects.ts"
 import type { PdfCmykImageData, PdfRgbImageData } from "./print-image.ts"
 import { imagePixelCount } from "./print-image.ts"
-import { iccColorSpace } from "./icc.ts"
-import { pdfIntent } from "./rgb-image.ts"
+import { validateRgbImage } from "./rgb-image.ts"
 
 declare const pdfFontBrand: unique symbol
 declare const pdfImageBrand: unique symbol
@@ -445,17 +444,7 @@ export function createRgbImageHandle(
 	input: PdfRgbImageData,
 ): PdfImage {
 	assertOwner(owner)
-	const pixels = imagePixelCount(input.width, input.height)
-	if (!(input.data instanceof Uint8Array) || input.data.length !== pixels * 3)
-		throw new TypeError("RGB data must contain three bytes per pixel")
-	if (iccColorSpace(input.sourceProfile) !== "RGB ")
-		throw new TypeError("RGB images require an RGB source ICC profile")
-	if (
-		input.alpha !== undefined &&
-		(!(input.alpha instanceof Uint8Array) || input.alpha.length !== pixels)
-	)
-		throw new TypeError("Image alpha must contain one byte per pixel")
-	if (input.renderingIntent !== undefined) pdfIntent(input.renderingIntent)
+	validateRgbImage(input)
 	const image = Object.freeze({}) as PdfImage
 	imageRecords.set(
 		image,

@@ -9,7 +9,7 @@ import { textString } from "../objects.ts"
 import { editableName, type FontBindings } from "./fonts.ts"
 import type { ArtworkItem, ArtworkTextStyle } from "./artwork.ts"
 import { formatPdfNumber as point } from "../syntax.ts"
-import { lines, uuid } from "./native-format.ts"
+import { encode85, lines, uuid } from "./native-format.ts"
 
 export type TextFrame = Extract<ArtworkItem, { kind: "areaText" | "pointText" }>
 
@@ -25,29 +25,6 @@ function print(v: Value, top = false): string {
 	if (!(v instanceof Map)) return "[ " + v.map((x) => print(x)).join(" ") + " ]"
 	const tokens = [...v].map(([k, x]) => "/" + k + " " + print(x)).join(" ")
 	return top ? " " + tokens : "<< " + tokens + " >>"
-}
-function encode85(data: string) {
-	let str = ""
-	for (let i = 0; i < data.length; i += 4) {
-		const size = Math.min(4, data.length - i)
-		let n = 0,
-			out = ""
-		for (let j = 0; j < 4; j++)
-			n = n * 256 + (j < size ? data.charCodeAt(i + j) : 0)
-		if (size === 4 && n === 0) {
-			str += "z"
-			continue
-		}
-		for (let j = 0; j < 5; j++) {
-			out = String.fromCharCode((n % 85) + 33) + out
-			n = Math.floor(n / 85)
-		}
-		str += out.slice(0, size + 1)
-	}
-	return str
-		.match(/.{1,100}/gu)!
-		.map((s) => "%" + s)
-		.join("\r")
 }
 // AI11 serializes reals with short fractional parts. Arithmetic such as
 // 12 * 1.2 must not leak long floating-point tails into the engine data.
@@ -466,7 +443,11 @@ export function textDocument(
 	const after = [
 		"%AI11_BeginTextDocument",
 		"/AI11TextDocument : /ASCII85Decode ,",
-		encode85(engine) + "~>",
+		new TextDecoder()
+			.decode(encode85(engine))
+			.match(/.{1,100}/gu)!
+			.map((s) => "%" + s)
+			.join("\r") + "~>",
 		point(8191 - width / 2) +
 			" " +
 			point(8191 - height / 2) +

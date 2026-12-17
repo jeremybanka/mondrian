@@ -2,7 +2,7 @@
 import type { FontBindings } from "./fonts.ts"
 import { parseJpeg } from "../content.ts"
 import { ascii } from "../objects.ts"
-import { sameBytes } from "../icc.ts"
+import { iccColorSpace, assertCmykProfile, sameBytes } from "../icc.ts"
 import { point } from "./pdf-path.ts"
 import { raster } from "./images.ts"
 import type { PdfColor } from "../color.ts"
@@ -14,7 +14,7 @@ import type {
 	ArtworkPoint,
 } from "./artwork.ts"
 import { formatPdfNumber as num } from "../syntax.ts"
-import { lines, uuid } from "./native-format.ts"
+import { encode85, lines, uuid } from "./native-format.ts"
 import {
 	textFonts,
 	textFrame,
@@ -347,7 +347,7 @@ function layers(
 }
 // Illustrator stores the artboard array in the Recorded dictionary. LastArtboardID
 // belongs to a second, non-recorded dictionary.
-function boardData(canvas: Layout) {
+function boardData(canvas: Layout, documentProfile?: Uint8Array) {
 	return lines(
 		"%AI9_BeginDocumentData",
 		"%_/Document :",
@@ -389,6 +389,16 @@ function boardData(canvas: Layout) {
 		"%_0 /Int (CropAreaActive) ,",
 		"%_; /Recorded ,",
 		"%_/Dictionary : /NotRecorded ,",
+		...(documentProfile
+			? [
+					"%_" +
+						documentProfile.length +
+						" /Int (AI12 Document Profile Size) ,",
+					"%_/Binary : /ASCII85Decode ,",
+					"\0~>",
+					"%_; (AI12 Document Profile Data) ,",
+				]
+			: []),
 		"%_" + canvas.boards.length + " /Int (LastArtboardID) ,",
 		"%_; /NotRecorded ,",
 		"%_;",
@@ -397,7 +407,7 @@ function boardData(canvas: Layout) {
 }
 // Illustrator assigns one document process model. Do not silently convert
 // the process numbers of mixed RGB/CMYK artwork without a color policy.
-function colorModel(art: ArtworkDocument) {
+function colorModel(art: ArtworkDocument, documentProfile?: Uint8Array) {
 	let rgb = !!art.blendingSpace && art.blendingSpace !== "DeviceCMYK",
 		cmyk = art.blendingSpace === "DeviceCMYK" || !!art.outputIntent
 	let profile =
@@ -462,6 +472,24 @@ function colorModel(art: ArtworkDocument) {
 	for (const layer of art.layers) layer.items.forEach(visit)
 	if (rgb && cmyk)
 		throw new TypeError("Mixed RGB and CMYK process colors require conversion")
+	if (documentProfile !== undefined) {
+		const space = iccColorSpace(documentProfile)
+		if (
+			space === "GRAY" ||
+			(rgb && space !== "RGB ") ||
+			(cmyk && space !== "CMYK")
+		)
+			throw new TypeError(
+				"Illustrator document profile must match the RGB or CMYK process model",
+			)
+		if (space === "CMYK") assertCmykProfile(documentProfile)
+		const existing = art.outputIntent?.profile ?? profile
+		if (existing && !sameBytes(existing, documentProfile))
+			throw new TypeError(
+				"Illustrator document profile conflicts with the output intent or tagged RGB data",
+			)
+		return space === "CMYK" ? 2 : 1
+	}
 	return cmyk || (!rgb && cmykSpot) ? 2 : 1
 }
 // The 31.0.1 fitted views for 612 × 672 and 1188 × 840 both imply a
@@ -496,11 +524,15 @@ export function nativeArtwork(
 	art: ArtworkDocument,
 	modified: Date,
 	bindings?: FontBindings,
+	documentProfile?: Uint8Array,
 ) {
-	const model = colorModel(art)
+	const model = colorModel(art, documentProfile)
 	const canvas = layout(art)
 	const frames: TextFrame[] = []
-	const binary: Uint8Array[] = []
+	// Profile data precedes the image sample planes in the native stream.
+	const binary: Uint8Array[] = documentProfile
+		? [encode85(documentProfile)]
+		: []
 	const body = layers(art, frames, canvas, binary)
 	const date = modified.toISOString()
 	const created =
@@ -597,7 +629,7 @@ export function nativeArtwork(
 		lines(...header) +
 		lines("%%BeginProlog", "%%EndProlog", "%%BeginSetup") +
 		styleData +
-		boardData(canvas) +
+		boardData(canvas, documentProfile) +
 		text +
 		lines("%%EndSetup") +
 		body +
@@ -609,7 +641,7 @@ export function nativeArtwork(
 		)
 	const parts = native.split("\0")
 	if (parts.length !== binary.length + 1)
-		throw new TypeError("Invalid binary image framing")
+		throw new TypeError("Invalid native binary framing")
 	const length =
 		native.length - binary.length + binary.reduce((n, b) => n + b.length, 0)
 	const bytes = new Uint8Array(length)
@@ -617,10 +649,10 @@ export function nativeArtwork(
 	for (const [i, part] of parts.entries()) {
 		bytes.set(ascii(part), offset)
 		offset += part.length
-		const samples = binary[i]
-		if (samples) {
-			bytes.set(samples, offset)
-			offset += samples.length
+		const payload = binary[i]
+		if (payload) {
+			bytes.set(payload, offset)
+			offset += payload.length
 		}
 	}
 	return { meta, native: bytes }

@@ -24,6 +24,8 @@ import { nativeArtwork } from "./native-art.ts"
 export interface IllustratorMetadataOptions {
 	/** Shared modification date of the page and Illustrator piece. Defaults to the Unix epoch for reproducibility. */
 	readonly modified?: Date
+	/** Assign these ICC bytes to the native Illustrator document without converting paint or image samples. Omit to leave it unassigned. */
+	readonly documentProfile?: Uint8Array
 }
 
 export interface IllustratorPdfOptions
@@ -36,24 +38,29 @@ export function prepareIllustratorPdf(
 	artwork: ArtworkDocument,
 	options: IllustratorPdfOptions,
 ) {
-	const { fonts, modified } = options
+	const { fonts } = options
 	const pdf = compileArtworkPdf(artwork, {
 		fonts: { ...proofFonts, ...fonts },
 	})
 	return {
 		pdf,
 		title: artwork.artboards[0]!.name,
-		...prepareNative(artwork, modified, fonts),
+		...prepareNative(artwork, options, fonts),
 	}
 }
 
 export function prepareNative(
 	artwork: ArtworkDocument,
-	modified = new Date(0),
+	{ modified = new Date(0), documentProfile }: IllustratorMetadataOptions,
 	fonts?: ArtworkPdfOptions["fonts"],
 ) {
 	const timestamp = dateString(modified)
-	const { native, meta } = nativeArtwork(artwork, modified, fonts)
+	const { native, meta } = nativeArtwork(
+		artwork,
+		modified,
+		fonts,
+		documentProfile,
+	)
 	return {
 		timestamp,
 		native,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import type { PdfContent, PdfFont, StandardFontName } from "../content.ts"
+import type { PdfContent, PdfFont } from "../content.ts"
 import { createPdfDocument, rectangle } from "../document-builder.ts"
 import type { PdfDocument } from "../objects.ts"
 import type {
@@ -7,13 +7,12 @@ import type {
 	ArtworkItem,
 	ArtworkTextStyle,
 } from "./artwork.ts"
+import { publicFace, type FontBindings } from "./fonts.ts"
 import { validateArtwork } from "./artwork.ts"
 
 export interface ArtworkPdfOptions {
-	/** Map Illustrator PostScript names to PDF faces. Standard PDF names work directly. */
-	readonly fonts?: Readonly<
-		Record<string, Exclude<StandardFontName, "Symbol" | "ZapfDingbats">>
-	>
+	/** Map PostScript names to public PDF substitutes. Editable exports retain the original names in Illustrator. Substitutes can change metrics and appearance. */
+	readonly fonts?: FontBindings
 }
 
 /** Lower reference lines and vector geometry through Mondrian's semantic PDF builder. */
@@ -86,13 +85,10 @@ export function compileArtworkPdf(
 					overprinting = !!(
 						style.paintState?.fillOverprint || style.paintState?.strokeOverprint
 					)
-					const face =
-						options.fonts && Object.hasOwn(options.fonts, style.font)
-							? options.fonts[style.font]!
-							: style.font
+					const face = publicFace(style.font, options.fonts)
 					let font = fonts.get(face)
 					if (!font) {
-						font = pdf.standardFont(face as StandardFontName)
+						font = pdf.standardFont(face)
 						fonts.set(face, font)
 					}
 					t.font(font, style.size).fillColor(style.fill)

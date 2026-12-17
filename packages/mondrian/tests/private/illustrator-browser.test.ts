@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto"
 import { zstdDecompressSync } from "node:zlib"
 import { expect, it, vi } from "vite-plus/test"
+import { fontProof } from "../../examples/illustrator-font-bindings.ts"
 import { editableCoastalGarden as garden } from "../../examples/coastal-garden.ts"
 import { parsePdf, serializePdf, validatePdf } from "../../src/index.ts"
 import {
@@ -36,6 +37,9 @@ it("loads the codec only for valid browser exports and reproduces the explicit-b
 		compileIllustratorPdfAsync({ ...garden, artboards: [] }),
 	).rejects.toThrow(/artboards/u)
 	await expect(withIllustratorEditing(graph)).rejects.toThrow(/explicit frame/u)
+	await expect(compileIllustratorPdfAsync(fontProof)).rejects.toThrow(
+		/DejaVuSans.*options\.fonts/u,
+	)
 	expect(loaded).not.toHaveBeenCalled()
 	const options = { areaText: () => null }
 	const augmented = withIllustratorEditing(graph, options)
@@ -57,6 +61,14 @@ it("loads the codec only for valid browser exports and reproduces the explicit-b
 	expect(serializePdf(await compileIllustratorPdfAsync(garden))).toEqual(bytes)
 	expect(serializePdf(await augmented)).toEqual(
 		serializePdf(await nodeEditing(graph, options)),
+	)
+	const fonts: { DejaVuSans: "Courier" | "Times-Roman" } = {
+		DejaVuSans: "Courier",
+	}
+	const custom = compileIllustratorPdfAsync(fontProof, { fonts })
+	fonts.DejaVuSans = "Times-Roman"
+	expect((await custom).id).toEqual(
+		compileIllustratorPdf(fontProof, { fonts: { DejaVuSans: "Courier" } }).id,
 	)
 	expect(loaded).toHaveBeenCalledTimes(1)
 })

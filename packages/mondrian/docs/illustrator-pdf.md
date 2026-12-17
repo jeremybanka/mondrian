@@ -32,6 +32,17 @@ The table covers the semantic PDF builder and its text, graphics and color callb
 - **Images.** The exporter uses embedded samples and supports a single compatible RGB source profile or CMYK destination. Explicit per-image rendering intents, incompatible profiles and more than 256 MiB of expanded native image samples are rejected. CMYK image appearance and profile behavior still need desktop checks.
 - **Document scope.** PDF metadata and IDs stay on the public side. Editing requires PDF 1.3 or later. Signed or interactive-form documents, pages with annotations, existing Illustrator data and arbitrary object-builder operators are outside this authoring target. JSX has a separate, narrower feature set. Windows, other Illustrator releases and exhaustive combinations remain unverified.
 
+## Custom PostScript names in artwork
+
+Run `node packages/mondrian/examples/illustrator-font-bindings.ts <directory>` after building, using an existing directory. M164 and M165 share one artwork description. Each requests DejaVuSans on a 34 pt point heading, the outer runs of an 18 pt mixed label and a reflowing 16 pt area paragraph. The middle word “and” uses Arial-BoldMT through the default mapping.
+
+| Proof            | Public PDF substitutes      | SHA-256                                                            |
+| ---------------- | --------------------------- | ------------------------------------------------------------------ |
+| M164-courier.pdf | Courier, Helvetica-Bold     | `49a757112dafe49a579ca2311aaa0d74d5f685663769c46a5acf24fc78909924` |
+| M165-times.pdf   | Times-Roman, Helvetica-Bold | `b86c19e77e06ce6051f2140e8c6dceacfa09cc59d562e35ada8f7f0ed4ccd58c` |
+
+Automated checks compare the public font resources, reviewed PDFium renders, decoded native font names and character-run indices. The two decoded Illustrator streams are identical. The font files are external. The public mapping supplies neither an embedded face nor support for text outside WinAnsi.
+
 ## Live text inks
 
 ### Illustrator reference files

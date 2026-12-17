@@ -16,15 +16,18 @@ import {
 	type PdfDictionary,
 } from "../objects.ts"
 import { serializePdf } from "../serialize.ts"
-import { compileArtworkPdf } from "./pdf.ts"
+import { compileArtworkPdf, type ArtworkPdfOptions } from "./pdf.ts"
 import type { ArtworkDocument } from "./artwork.ts"
 import { proofFonts } from "./fonts.ts"
 import { nativeArtwork } from "./native-art.ts"
 
-export interface IllustratorPdfOptions {
+export interface IllustratorMetadataOptions {
 	/** Shared modification date of the page and Illustrator piece. Defaults to the Unix epoch for reproducibility. */
 	readonly modified?: Date
 }
+
+export interface IllustratorPdfOptions
+	extends IllustratorMetadataOptions, ArtworkPdfOptions {}
 
 const blockSize = 65536
 
@@ -33,21 +36,24 @@ export function prepareIllustratorPdf(
 	artwork: ArtworkDocument,
 	options: IllustratorPdfOptions,
 ) {
-	const pdf = compileArtworkPdf(artwork, { fonts: proofFonts })
+	const { fonts, modified } = options
+	const pdf = compileArtworkPdf(artwork, {
+		fonts: { ...proofFonts, ...fonts },
+	})
 	return {
 		pdf,
 		title: artwork.artboards[0]!.name,
-		...prepareNative(artwork, options),
+		...prepareNative(artwork, modified, fonts),
 	}
 }
 
 export function prepareNative(
 	artwork: ArtworkDocument,
-	options: IllustratorPdfOptions,
+	modified = new Date(0),
+	fonts?: ArtworkPdfOptions["fonts"],
 ) {
-	const modified = options.modified ?? new Date(0)
 	const timestamp = dateString(modified)
-	const { native, meta } = nativeArtwork(artwork, modified)
+	const { native, meta } = nativeArtwork(artwork, modified, fonts)
 	return {
 		timestamp,
 		native,

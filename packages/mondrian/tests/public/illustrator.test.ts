@@ -11,6 +11,7 @@ import {
 	type ArtworkItem,
 	compileArtworkPdf,
 	compileIllustratorPdf,
+	compileIllustratorPdfAsync,
 	serializeIllustratorScript,
 } from "mondrian.pdf/illustrator"
 import { readPdf } from "mondrian.pdf/testing"
@@ -263,4 +264,74 @@ it("rejects unsupported editable artwork instead of silently flattening it", () 
 	expect(() =>
 		compileIllustratorPdf(single({ ...frame, lines: [""] })),
 	).toThrow(/nonempty/u)
+})
+
+it("requires explicit PDF substitutes for custom PostScript faces on both editable APIs", async () => {
+	const art = artwork({ ...copy, font: "ExampleSans-Regular" })
+	expect(() => compileIllustratorPdf(art)).toThrow(
+		/ExampleSans-Regular.*options\.fonts/u,
+	)
+	const options = { fonts: { "ExampleSans-Regular": "Helvetica" } } as const
+	expect(serializePdf(await compileIllustratorPdfAsync(art, options))).toEqual(
+		serializePdf(compileIllustratorPdf(art, options)),
+	)
+	const label = {
+		kind: "pointText",
+		at: [10, 40],
+		size: 12,
+		fill: ink,
+		text: "AB",
+		font: "RunOnly",
+	} as const
+	const run = { font: "ArialMT", size: 12, fill: ink, length: 1 }
+	expect(() =>
+		compileIllustratorPdf(artwork({ ...label, runs: [run, run] })),
+	).toThrow(/RunOnly.*options\.fonts/u)
+	expect(() =>
+		compileIllustratorPdf(
+			artwork({
+				...label,
+				font: "ArialMT",
+				runs: [run, { ...run, font: "OtherSans" }],
+			}),
+		),
+	).toThrow(/OtherSans.*options\.fonts/u)
+	expect(() =>
+		compileIllustratorPdf(artwork({ ...label, font: "ZapfDingbats" })),
+	).toThrow(/ZapfDingbats.*encoded PDF literal/u)
+	const inherited = Object.create(options.fonts)
+	await expect(
+		compileIllustratorPdfAsync(art, { fonts: inherited }),
+	).rejects.toThrow(/ExampleSans-Regular/u)
+	for (const face of ["Symbol", "ZapfDingbats", "Unknown", undefined])
+		expect(() =>
+			compileIllustratorPdf(art, {
+				fonts: { "ExampleSans-Regular": face as "Helvetica" },
+			}),
+		).toThrow(/WinAnsi.*ExampleSans-Regular/u)
+	expect(() =>
+		compileIllustratorPdf(artwork({ ...copy, font: "Symbol" }), {
+			fonts: { Symbol: "Helvetica" },
+		}),
+	).toThrow(/Unsupported editable font/u)
+	expect(() =>
+		compileIllustratorPdf(
+			artwork({ ...copy, font: "ExampleSans-Regular", lines: ["🌱"] }),
+			options,
+		),
+	).toThrow(/WinAnsi/u)
+})
+
+it("accepts only safe PostScript name tokens in the editable font list", () => {
+	const compile = (font: string) =>
+		compileIllustratorPdf(artwork({ ...copy, font }), {
+			fonts: { [font]: "Helvetica" },
+		})
+	for (const invalid of [
+		..." [](){}<>/%\r\n\té".split("").map((c) => "Bad" + c + "Name"),
+		"A".repeat(64),
+	])
+		expect(() => compile(invalid)).toThrow(/Invalid PostScript font name/u)
+	for (const valid of ["A".repeat(63), "__proto__", "constructor"])
+		expect(validatePdf(compile(valid))).toEqual([])
 })

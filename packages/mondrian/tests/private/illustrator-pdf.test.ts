@@ -18,6 +18,7 @@ import {
 	strokeTransform,
 	strokeTransforms,
 } from "../../examples/illustrator-text-transforms.ts"
+import { fontProof } from "../../examples/illustrator-font-bindings.ts"
 import { blackParagraph } from "../../examples/illustrator-area-entry.ts"
 import { alphaProof, typeProof } from "../../examples/illustrator-coverage.ts"
 import { compoundProof } from "../../examples/illustrator-from-pdf.ts"
@@ -1284,4 +1285,86 @@ it("rejects per-image rendering intent in both live and parsed PDFs", async () =
 	await expect(
 		withIllustratorEditing(parsePdf(pdf.serialize())),
 	).rejects.toThrow(/image attributes/u)
+})
+
+it("changes only the public substitute across point, run and area text", async () => {
+	const options = { fonts: { DejaVuSans: "Courier" } } as const
+	const bytes = serializePdf(compileIllustratorPdf(fontProof, options))
+	const times = serializePdf(
+		await compileIllustratorPdfAsync(fontProof, {
+			fonts: { DejaVuSans: "Times-Roman" },
+		}),
+	)
+	const { native } = extract(bytes)
+	expect(extract(times).native).toBe(native)
+	expect(native).toContain("%%DocumentFonts: DejaVuSans Arial-BoldMT\r")
+	expect(native).toContain("%%DocumentNeededFonts: DejaVuSans Arial-BoldMT\r")
+	const data = engine(native)
+	expect(data.match(/\/CoolTypeFont/gu)).toHaveLength(2)
+	for (const name of ["DejaVuSans", "Arial-BoldMT"])
+		expect(data).toContain(
+			Buffer.from(name, "utf16le").swap16().toString("latin1"),
+		)
+	expect(
+		[...data.matchAll(/\/5 0 \/6 << \/0 (\d+) \/1 (\d+)\.0/gu)].map(
+			([, font, size]) => [font, size],
+		),
+	).toEqual([
+		["0", "34"],
+		["0", "18"],
+		["1", "18"],
+		["0", "18"],
+		["0", "16"],
+	])
+	for (const [file, face] of [
+		[bytes, "Courier"],
+		[times, "Times-Roman"],
+	] as const) {
+		const contents = Buffer.from(file).toString("latin1")
+		expect(contents.match(/\/BaseFont \/[^\s/]+/gu)).toEqual([
+			"/BaseFont /" + face,
+			"/BaseFont /Helvetica-Bold",
+		])
+		expect(contents).not.toContain("DejaVuSans")
+	}
+})
+
+it("deduplicates installed aliases unless explicitly bound and keeps distinct faces with one PDF substitute", () => {
+	const label = {
+		kind: "pointText",
+		at: [5, 20],
+		size: 12,
+		fill: rgb(0, 0, 0),
+		text: "A",
+	} as const
+	const art = {
+		...fontProof,
+		layers: [
+			{
+				name: "Type",
+				items: ["Helvetica", "ArialMT", "Book-Regular", "Book-Bold"].map(
+					(font, i) => ({ ...label, font, at: [5 + i * 25, 20] as const }),
+				),
+			},
+		],
+	}
+	const fonts = {
+		"Book-Regular": "Helvetica",
+		"Book-Bold": "Helvetica",
+	} as const
+	const file = serializePdf(compileIllustratorPdf(art, { fonts }))
+	expect(
+		Buffer.from(file)
+			.toString("latin1")
+			.match(/\/BaseFont \/Helvetica\b/gu),
+	).toHaveLength(1)
+	expect(extract(file).native).toContain(
+		"%%DocumentFonts: ArialMT Book-Regular Book-Bold\r",
+	)
+	const exact = compileIllustratorPdf(art, {
+		fonts: { ...fonts, Helvetica: "Courier", ArialMT: "Times-Roman" },
+	})
+	expect(extract(serializePdf(exact)).native).toContain(
+		"%%DocumentFonts: Helvetica ArialMT Book-Regular Book-Bold\r",
+	)
 })

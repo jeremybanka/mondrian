@@ -129,7 +129,7 @@ export async function addIllustratorEditing(
 		},
 		pdf,
 	)
-	const plan = prepareNative(artwork, options.modified)
+	const plan = prepareNative(artwork, options)
 	const { objects, piece } = appendIllustratorPiece(
 		pdf,
 		plan,

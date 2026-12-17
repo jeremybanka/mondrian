@@ -40,6 +40,9 @@ it("loads the codec only for valid browser exports and reproduces the explicit-b
 	await expect(compileIllustratorPdfAsync(fontProof)).rejects.toThrow(
 		/DejaVuSans.*options\.fonts/u,
 	)
+	await expect(
+		compileIllustratorPdfAsync(garden, { documentProfile: new Uint8Array() }),
+	).rejects.toThrow(/ICC profile/u)
 	expect(loaded).not.toHaveBeenCalled()
 	const options = { areaText: () => null }
 	const augmented = withIllustratorEditing(graph, options)

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { expect, it } from "vite-plus/test"
-import { prepareCmykImage } from "mondrian.pdf/print"
+import { prepareCmykImage, prepareRgbImage } from "mondrian.pdf/print"
 
 const fixture = (file: string) =>
 	readFileSync(new URL(`./fixtures/print-images/${file}`, import.meta.url))
@@ -96,4 +96,62 @@ it("prepares JPEGs and keeps returned buffers independently owned", async () => 
 	expect(
 		Buffer.from(second.destinationProfile).equals(destinationProfile),
 	).toBe(true)
+})
+
+it("converts an already decoded tagged raster exactly once, snapshotting its samples, alpha, profiles and intent", async () => {
+	const input = prepareRgbImage(fixture("p3.png"), {
+		renderingIntent: "perceptual",
+	})
+	const press = Buffer.from(destinationProfile)
+	const pending = prepareCmykImage(input, { destinationProfile: press })
+	input.data.fill(0)
+	input.alpha!.fill(0)
+	input.sourceProfile.fill(0)
+	press.fill(0)
+	const converted = await pending
+	const expected = await prepareCmykImage(fixture("p3.png"), {
+		destinationProfile,
+		renderingIntent: "perceptual",
+	})
+	expect(converted.data).toEqual(expected.data)
+	expect(converted.alpha).toEqual(expected.alpha)
+	expect(
+		Buffer.from(converted.destinationProfile).equals(destinationProfile),
+	).toBe(true)
+	const defaultIntent = await prepareCmykImage(fixture("p3.png"), {
+		destinationProfile,
+	})
+	expect(defaultIntent.data).not.toEqual(converted.data)
+	const override = await prepareCmykImage(
+		prepareRgbImage(fixture("p3.png"), { renderingIntent: "perceptual" }),
+		{
+			destinationProfile,
+			renderingIntent: "absolute-colorimetric",
+			sourceProfile: "srgb",
+		},
+	)
+	const explicit = await prepareCmykImage(fixture("p3.png"), {
+		destinationProfile,
+		renderingIntent: "absolute-colorimetric",
+		sourceProfile: "srgb",
+	})
+	expect(override.data).toEqual(explicit.data)
+})
+
+it("rejects inconsistent raw RGB inputs before conversion", async () => {
+	const pixel = {
+		width: 1,
+		height: 1,
+		data: Uint8Array.of(16, 136, 149),
+		sourceProfile: fixture("DisplayP3-v4.icc"),
+	}
+	for (const [change, reason] of [
+		[{ data: new Uint8Array(4) }, /three bytes/u],
+		[{ alpha: new Uint8Array(2) }, /alpha/u],
+		[{ sourceProfile: destinationProfile }, /RGB source/u],
+		[{ width: 0 }, /dimensions/u],
+	] as const)
+		await expect(
+			prepareCmykImage({ ...pixel, ...change }, { destinationProfile }),
+		).rejects.toThrow(reason)
 })

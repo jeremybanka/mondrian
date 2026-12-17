@@ -27,6 +27,12 @@ import {
 	strokeTransform,
 	strokeTransforms,
 } from "../../../examples/illustrator-text-transforms.ts"
+import {
+	fixtureProfile,
+	inkSwatches,
+	preparedRaster,
+	rgbPixel,
+} from "../../../examples/illustrator-profiles.ts"
 import { fontProof } from "../../../examples/illustrator-font-bindings.ts"
 import { visualArtifactOptions } from "./setup.ts"
 
@@ -230,3 +236,39 @@ it.each(["Courier", "Times-Roman"] as const)(
 		)
 	},
 )
+
+it.each(["crpc6", "rgb"] as const)(
+	"keeps the public %s page unchanged when assigning an Illustrator profile",
+	async (name) => {
+		const documentProfile = fixtureProfile(name)
+		const art =
+			name === "rgb" ? rgbPixel(documentProfile) : inkSwatches(documentProfile)
+		const bytes = serializePdf(compileIllustratorPdf(art, { documentProfile }))
+		await expect(bytes).toMatchPdfArtifact(
+			"illustrator-profile-" + name,
+			visualArtifactOptions,
+		)
+		const before = await renderPdf(
+			serializePdf(compileIllustratorPdf(art)),
+			visualArtifactOptions,
+		)
+		const after = await renderPdf(bytes, visualArtifactOptions)
+		expect(
+			Buffer.from(before.pages[0]!.pixels).equals(
+				Buffer.from(after.pages[0]!.pixels),
+			),
+		).toBe(true)
+	},
+	30000,
+)
+
+it("renders the separately prepared CMYK pixel alongside untouched swatches", async () => {
+	const documentProfile = fixtureProfile("crpc6")
+	const doc = compileIllustratorPdf(await preparedRaster(documentProfile), {
+		documentProfile,
+	})
+	await expect(serializePdf(doc)).toMatchPdfArtifact(
+		"illustrator-profile-prepared",
+		visualArtifactOptions,
+	)
+}, 30000)

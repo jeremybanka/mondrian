@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { expect, it } from "vite-plus/test"
 import {
 	createPdfDocument,
@@ -12,6 +13,7 @@ import {
 	compileArtworkPdf,
 	compileIllustratorPdf,
 	compileIllustratorPdfAsync,
+	withIllustratorEditing,
 	serializeIllustratorScript,
 } from "mondrian.pdf/illustrator"
 import { readPdf } from "mondrian.pdf/testing"
@@ -334,4 +336,28 @@ it("accepts only safe PostScript name tokens in the editable font list", () => {
 		expect(() => compile(invalid)).toThrow(/Invalid PostScript font name/u)
 	for (const valid of ["A".repeat(63), "__proto__", "constructor"])
 		expect(validatePdf(compile(valid))).toEqual([])
+})
+
+it("accepts the same native profile option for artwork and existing PDF pages", async () => {
+	const documentProfile = readFileSync(
+		new URL("./fixtures/mixed-color/sRGB-v2-micro.icc", import.meta.url),
+	)
+	const art = artwork({ ...copy, font: "ExampleSans-Regular" })
+	const options = {
+		documentProfile,
+		fonts: { "ExampleSans-Regular": "Helvetica" },
+	} as const
+	const assigned = compileIllustratorPdf(art, options)
+	expect(serializePdf(await compileIllustratorPdfAsync(art, options))).toEqual(
+		serializePdf(assigned),
+	)
+	expect(assigned.id).not.toEqual(
+		compileIllustratorPdf(art, { fonts: options.fonts }).id,
+	)
+	const proof = compileArtworkPdf(art, options)
+	const editable = await withIllustratorEditing(proof, {
+		documentProfile,
+		areaText: () => null,
+	})
+	expect(validatePdf(editable)).toEqual([])
 })

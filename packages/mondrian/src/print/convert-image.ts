@@ -8,14 +8,15 @@ import {
 } from "lcms-wasm"
 import type { ColorEngine } from "lcms-wasm"
 import { assertCmykProfile, iccColorSpace } from "../icc.ts"
-import type { PdfCmykImageData } from "../print-image.ts"
-import { decodeImage } from "./decode-image.ts"
+import { validateRgbImage } from "../rgb-image.ts"
+import type { PdfCmykImageData, PdfRgbImageData } from "../print-image.ts"
+import { decodeImage, type DecodedImage } from "./decode-image.ts"
 
 export interface PrepareCmykImageOptions {
 	readonly destinationProfile: Uint8Array
 	/** Override embedded color information, or explicitly interpret untagged data. */
 	readonly sourceProfile?: Uint8Array | "srgb"
-	/** Defaults to relative-colorimetric. */
+	/** Overrides the tagged image intent. Defaults to the image intent or relative-colorimetric. */
 	readonly renderingIntent?:
 		| "perceptual"
 		| "relative-colorimetric"
@@ -33,14 +34,16 @@ const intents = {
 	"absolute-colorimetric": 3,
 } as const
 
-/** Convert a PNG/JPEG into independently owned CMYK samples and straight alpha. */
+/** Convert a PNG, JPEG or tagged RGB raster into independently owned CMYK samples and straight alpha. */
 export async function prepareCmykImage(
-	input: Uint8Array,
+	input: Uint8Array | PdfRgbImageData,
 	options: PrepareCmykImageOptions,
 ): Promise<PdfCmykImageData> {
 	assertCmykProfile(options.destinationProfile)
 	const destinationProfile = Uint8Array.from(options.destinationProfile)
-	const decoded = decodeImage(input)
+	const decoded = input instanceof Uint8Array ? decodeImage(input) : input
+	const raw = "data" in decoded
+	if (raw) validateRgbImage(decoded)
 	const source = options.sourceProfile ?? decoded.sourceProfile
 	if (source === undefined)
 		throw new TypeError(
@@ -49,18 +52,47 @@ export async function prepareCmykImage(
 	const sourceProfile = source === "srgb" ? source : Uint8Array.from(source)
 	const sourceSpace =
 		sourceProfile === "srgb" ? "RGB " : iccColorSpace(sourceProfile)
-	if (sourceSpace === "CMYK" || (sourceSpace === "GRAY" && !decoded.gray))
+	if (
+		sourceSpace === "CMYK" ||
+		(sourceSpace === "GRAY" && (raw || !decoded.gray))
+	)
 		throw new TypeError(
 			"The source ICC profile must match the image's RGB or grayscale samples",
 		)
-	const intent = options.renderingIntent ?? "relative-colorimetric"
+	const intent =
+		options.renderingIntent ??
+		(raw ? decoded.renderingIntent : undefined) ??
+		"relative-colorimetric"
 	if (!Object.hasOwn(intents, intent))
 		throw new TypeError("Unsupported rendering intent")
 	const blackPointCompensation = options.blackPointCompensation ?? true
 	if (typeof blackPointCompensation !== "boolean")
 		throw new TypeError("blackPointCompensation must be boolean")
+	const { width, height } = decoded
+	const { samples, alpha } = raw
+		? {
+				samples: Uint8Array.from(decoded.data),
+				alpha: decoded.alpha && Uint8Array.from(decoded.alpha),
+			}
+		: unpack(decoded, sourceSpace === "GRAY" ? 1 : 3)
+	const data = await convertSamples(
+		samples,
+		sourceProfile,
+		destinationProfile,
+		intent,
+		blackPointCompensation,
+	)
+	return Object.freeze({
+		width,
+		height,
+		data,
+		destinationProfile,
+		...(alpha ? { alpha } : {}),
+	})
+}
+
+function unpack(decoded: DecodedImage, channels: 1 | 3) {
 	const pixels = decoded.width * decoded.height
-	const channels = sourceSpace === "GRAY" ? 1 : 3
 	const samples = new Uint8Array(pixels * channels)
 	const alpha = new Uint8Array(pixels)
 	let transparent = false
@@ -70,20 +102,7 @@ export async function prepareCmykImage(
 		alpha[pixel] = decoded.rgba[pixel * 4 + 3]!
 		transparent ||= alpha[pixel] !== 255
 	}
-	const data = await convertSamples(
-		samples,
-		sourceProfile,
-		destinationProfile,
-		intent,
-		blackPointCompensation,
-	)
-	return Object.freeze({
-		width: decoded.width,
-		height: decoded.height,
-		data,
-		destinationProfile,
-		...(transparent ? { alpha } : {}),
-	})
+	return { samples, alpha: transparent ? alpha : undefined }
 }
 
 /** Shared explicit sample conversion; callers keep geometry and alpha separate. */

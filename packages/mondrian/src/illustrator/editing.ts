@@ -20,11 +20,11 @@ import { readArtwork } from "./from-pdf.ts"
 import {
 	appendIllustratorPiece,
 	prepareNative,
-	type IllustratorPdfOptions,
+	type IllustratorMetadataOptions,
 } from "./native.ts"
 import type { PdfArtworkOptions } from "./pdf-text.ts"
 
-export interface IllustratorEditingOptions extends IllustratorPdfOptions {
+export interface IllustratorEditingOptions extends IllustratorMetadataOptions {
 	/** Restore known frame geometry for PDF text without authoring hints. Return null for independent labels. */
 	readonly areaText?: NonNullable<PdfArtworkOptions["areaText"]>
 }
@@ -129,7 +129,7 @@ export async function addIllustratorEditing(
 		},
 		pdf,
 	)
-	const plan = prepareNative(artwork, options)
+	const plan = prepareNative(artwork, options.modified)
 	const { objects, piece } = appendIllustratorPiece(
 		pdf,
 		plan,

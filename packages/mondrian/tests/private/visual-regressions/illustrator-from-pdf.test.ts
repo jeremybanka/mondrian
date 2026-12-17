@@ -27,6 +27,7 @@ import {
 	strokeTransform,
 	strokeTransforms,
 } from "../../../examples/illustrator-text-transforms.ts"
+import { fontProof } from "../../../examples/illustrator-font-bindings.ts"
 import { visualArtifactOptions } from "./setup.ts"
 
 it("preserves the reviewed Coastal Garden page through public PDF operators alone", async () => {
@@ -216,3 +217,16 @@ it("reviews editable text strokes and the public tint controls", async () => {
 		)
 	}
 })
+
+it.each(["Courier", "Times-Roman"] as const)(
+	"renders the custom font proof with %s on the public page",
+	async (face) => {
+		const output = compileIllustratorPdf(fontProof, {
+			fonts: { DejaVuSans: face },
+		})
+		await expect(serializePdf(output)).toMatchPdfArtifact(
+			"illustrator-custom-fonts-" + face,
+			visualArtifactOptions,
+		)
+	},
+)

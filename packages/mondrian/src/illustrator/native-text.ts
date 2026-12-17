@@ -6,7 +6,7 @@ import {
 	type PdfSeparationColor,
 } from "../color.ts"
 import { textString } from "../objects.ts"
-import { installedName, proofFonts } from "./fonts.ts"
+import { editableName, type FontBindings } from "./fonts.ts"
 import type { ArtworkItem, ArtworkTextStyle } from "./artwork.ts"
 import { formatPdfNumber as point } from "../syntax.ts"
 import { lines, uuid } from "./native-format.ts"
@@ -224,20 +224,26 @@ export function textFrame(
 const leading = (f: TextFrame) =>
 	f.kind === "areaText" ? f.leading : f.size * 1.2
 
-// One unthreaded frame per story. No glyph cache or explicit soft breaks.
-// Illustrator composes the paragraph on open using the installed font.
-export function fontNames(frames: readonly TextFrame[]) {
-	const fonts = new Set<string>()
+// Keep source-style indices and deduplicate the resolved native names.
+// The header, font resources and story runs must agree on this order.
+export function textFonts(
+	frames: readonly TextFrame[],
+	bindings?: FontBindings,
+) {
+	const names = new Map<string, number>()
+	const indices = new Map<string, number>()
 	for (const frame of frames)
-		for (const style of [frame, ...(frame.runs ?? [])]) {
-			const name = installedName(style.font)
-			if (!Object.hasOwn(proofFonts, name))
-				throw new TypeError("Unsupported editable font " + style.font)
-			fonts.add(name)
+		for (const { font } of [frame, ...(frame.runs ?? [])]) {
+			if (indices.has(font)) continue
+			const name = editableName(font, bindings)
+			if (!names.has(name)) names.set(name, names.size)
+			indices.set(font, names.get(name)!)
 		}
-	return [...fonts]
+	return { names: [...names.keys()], indices }
 }
 
+// One unthreaded frame per story. No glyph cache or explicit soft breaks.
+// Illustrator composes the paragraph on open using the installed font.
 function storyData(
 	frame: TextFrame,
 	index: number,
@@ -273,7 +279,7 @@ function storyData(
 				"Text spacing must be representable as whole thousandths of an em",
 			)
 		const features = fields(
-			[0, String(fonts.get(installedName(style.font))!)],
+			[0, String(fonts.get(style.font)!)],
 			[1, real(style.size)],
 			[4, "false"],
 			[5, real(leading(frame))],
@@ -352,14 +358,14 @@ export function textDocument(
 	frames: readonly TextFrame[],
 	width: number,
 	height: number,
+	fonts: ReturnType<typeof textFonts>,
 	spotName: SpotName,
 ) {
 	const frame = frames[0]!
-	const fonts = new Map(fontNames(frames).map((name, i) => [name, i]))
 	const fontSet = fields(
 		[
 			0,
-			[...fonts.keys()].map((name) =>
+			fonts.names.map((name) =>
 				fields([
 					0,
 					fields(
@@ -451,7 +457,7 @@ export function textDocument(
 	const document = fields(
 		[4, version],
 		[0, settings],
-		[1, frames.map((it, i) => storyData(it, i, fonts, spotName))],
+		[1, frames.map((it, i) => storyData(it, i, fonts.indices, spotName))],
 		[2, normalChar],
 		[3, paragraphStyle(false)],
 	)

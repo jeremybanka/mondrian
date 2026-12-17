@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import type { FontBindings } from "./fonts.ts"
 import { parseJpeg } from "../content.ts"
 import { ascii } from "../objects.ts"
 import { sameBytes } from "../icc.ts"
@@ -15,7 +16,7 @@ import type {
 import { formatPdfNumber as num } from "../syntax.ts"
 import { lines, uuid } from "./native-format.ts"
 import {
-	fontNames,
+	textFonts,
 	textFrame,
 	textDocument,
 	type TextFrame,
@@ -491,7 +492,11 @@ function openingView({ width, height }: Layout) {
 		"%AI17_End_Versioned_Content",
 	]
 }
-export function nativeArtwork(art: ArtworkDocument, modified: Date) {
+export function nativeArtwork(
+	art: ArtworkDocument,
+	modified: Date,
+	bindings?: FontBindings,
+) {
 	const model = colorModel(art)
 	const canvas = layout(art)
 	const frames: TextFrame[] = []
@@ -546,19 +551,20 @@ export function nativeArtwork(art: ArtworkDocument, modified: Date) {
 		"%%EndComments",
 	]
 	const meta = lines(...header)
-	const fonts = fontNames(frames).join(" ")
-	if (fonts)
+	const fonts = textFonts(frames, bindings)
+	const fontList = fonts.names.join(" ")
+	if (fontList)
 		header.splice(
 			header.indexOf("%AI5_FileFormat 14.0"),
 			0,
-			"%%DocumentFonts: " + fonts,
-			"%%DocumentNeededFonts: " + fonts,
+			"%%DocumentFonts: " + fontList,
+			"%%DocumentNeededFonts: " + fontList,
 		)
 	// Print each referenced tint once in setup. A single named ink can
 	// supply multiple independent tints, even within one editable story.
 	const styles = new Map<string, string>()
 	const text = frames.length
-		? textDocument(frames, w, h, (color) => {
+		? textDocument(frames, w, h, fonts, (color) => {
 				const key = paint(color)
 				let name = styles.get(key)
 				if (!name) {

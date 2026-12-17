@@ -116,7 +116,7 @@ try {
 			proof,
 			`
 import assert from "node:assert/strict"
-import { createPdfDocument, parsePdf, rectangle } from "mondrian.pdf"
+import { createPdfDocument, parsePdf, rectangle, rgb } from "mondrian.pdf"
 import { inspectPdf } from "mondrian.pdf/inspect"
 import { artworkFromPdf, compileArtworkPdf, compileIllustratorPdf, compileIllustratorPdfAsync, withIllustratorEditing, serializeIllustratorScript } from "mondrian.pdf/illustrator"
 const artwork = {
@@ -127,6 +127,13 @@ assert.ok(serializeIllustratorScript(artwork).startsWith("#target illustrator"))
 assert.equal(inspectPdf(compileArtworkPdf(artwork)).pages.length, 1)
 assert.equal(inspectPdf(compileIllustratorPdf(artwork)).pages.length, 1)
 assert.deepEqual(await compileIllustratorPdfAsync(artwork), compileIllustratorPdf(artwork))
+const customLabel = {
+  kind: "pointText", at: [5, 60], text: "Hello",
+  font: "ExampleSans-Regular", size: 12, fill: rgb(0, 0, 0),
+}
+const custom = { ...artwork, layers: [{ name: "Type", items: [customLabel] }] }
+const bindings = { fonts: { "ExampleSans-Regular": "Helvetica" } }
+assert.deepEqual(await compileIllustratorPdfAsync(custom, bindings), compileIllustratorPdf(custom, bindings))
 const pdf = createPdfDocument()
 const mark = pdf.graphics(g => g.rectangle(10, 10, 80, 80).fill())
 pdf.setPages(pdf.page({

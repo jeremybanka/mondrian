@@ -166,7 +166,7 @@ The result is a new `PdfDocument`. Mondrian compiles the builder once and derive
 
 ### Align an editable paragraph and allow a break
 
-Use `frame.align` on the builder or `align` directly on an `areaText` item. The public PDF measures each supplied line using its standard PDF face and spacing. Illustrator gets the original frame and paragraph alignment, so widening the frame can recompose the words around the new center.
+Use `frame.align` on the builder or `align` directly on an `areaText` item. The public PDF measures each supplied line using the selected PDF face and spacing. Illustrator gets the original frame and paragraph alignment, so widening the frame can recompose the words around the new center.
 
 ```ts
 const heading = pdf.text({
@@ -244,6 +244,28 @@ await writeFile("garden-editable.pdf", serializePdf(editable))
 - `garden.pdf` uses standard PDF optional content groups and contains no private Illustrator data. Illustrator may split lines or flatten layers on import.
 - `garden-editable.pdf` contains a standard layered page and a separately generated Illustrator document in the page’s `PieceInfo`. Generation works in browsers and Node.js without an Illustrator installation, template or saved specimen. Regenerate both representations from the artwork after edits. Changing the compiled PDF page alone leaves the Illustrator artwork out of sync.
 
+### Embed a font subset in the public PDF
+
+When you compile from artwork, pass the bytes of each licensed static TrueType or OpenType CFF face to `loadIllustratorFont`. Use its PostScript name for the artwork’s `font` and the matching entry in `fonts`. For example, given `fontBytes: Uint8Array` for Source Sans 3 Regular and artwork using `font: "SourceSans3-Regular"`, you can write the following.
+
+```ts
+import {
+	compileIllustratorPdfAsync,
+	loadIllustratorFont,
+} from "mondrian.pdf/illustrator"
+
+const face = await loadIllustratorFont(fontBytes)
+const editable = await compileIllustratorPdfAsync(artwork, {
+	fonts: { [face.postscriptName]: face },
+})
+```
+
+Reuse the loaded face across exports. The parser loads on demand in browsers and Node.js. Each PDF embeds just the glyphs it uses and a Unicode map for search and copying. For each supplied line, Mondrian shapes each style run separately, measures the same advances it draws, and applies the frame alignment. U+200B in area text stays in the Illustrator story and contributes no glyph or advance to the public page.
+
+Install the matching faces for **editing** in Illustrator. An embedded PDF subset is enough for PDF readers, but Illustrator can substitute missing fonts in its separate editable document. It recomposes live stories using its own layout engine. Check overset and line breaks with your installed versions.
+
+Use trusted, licensed, standalone static fonts with TrueType or CFF1 outlines. Collections, WOFF, variable and color fonts, restrictive embedding flags, name mismatches and missing glyphs fail explicitly. Use horizontal left-to-right text. Reordering, glyph offsets and ambiguous Unicode mappings are unsupported. This is not a general complex-script layout engine. The same mapping works with `compileArtworkPdf` and Node’s synchronous `compileIllustratorPdf`. See the [two-face example](examples/illustrator-embedded-fonts.ts).
+
 ### Use an installed Illustrator font with a PDF substitute
 
 For artwork that specifies `font: "DejaVuSans"`, map its PostScript name to a standard face for PDF viewers. Both `compileIllustratorPdfAsync` and the synchronous `compileIllustratorPdf` accept the same `fonts` mapping as `compileArtworkPdf`.
@@ -256,7 +278,7 @@ const editable = await compileIllustratorPdfAsync(artwork, {
 })
 ```
 
-Illustrator receives the exact mapped key for point text, area frames and individual style runs. Use the font’s PostScript name (OpenType name ID 6), including a separate key for each weight or style. Install those faces wherever you edit the file. Mondrian does not embed custom font bytes or check locally installed fonts. Illustrator can report missing fonts.
+Illustrator receives the exact mapped key for point text, area frames and individual style runs. Use the font’s PostScript name (OpenType name ID 6), including a separate key for each weight or style. Install those faces wherever you edit the file. String bindings select standard substitutes without embedding font bytes. Mondrian does not check locally installed fonts. Illustrator can report missing fonts.
 
 Choose one of the twelve standard WinAnsi Helvetica, Times or Courier faces for each substitute. The mapping overrides individual defaults and leaves other built-in mappings intact. Unmapped custom names fail export. A substitute can change letterforms, spacing and line widths. PDF viewers display the supplied reference lines. Illustrator recomposes reflowing paragraphs using the installed face, so check line breaks and overset in both outputs.
 
@@ -374,7 +396,7 @@ When saving an edited PDF in Illustrator, enable **Preserve Illustrator Editing 
 - Coordinates are points from the bottom left of the artboard. A rectangle starts at its bottom left. A path uses absolute `at`, `incoming` and `outgoing` coordinates for each anchor, including the closing segment. Shapes accept solid fills and strokes. To make a compound path, add `subpaths` with their own `points` and `closed` flags. All contours share the same paint. Set `fillRule` to `"evenodd"` to alternate filled regions and holes. The default is `"nonzero"`. The PDF graphics builder accepts the same optional rule in `fill()` and `fillAndStroke()`.
 - Use `pointText` for a single label and `areaText` for a paragraph. Both start at the first baseline. `firstBaseline` sets the distance down from the frame top where Illustrator supports it. The PDF draws the supplied lines at the specified leading. Illustrator recomposes `"reflow"` text or inserts hard returns for `"fixed"`. Check the resulting frame for rewrapping or overflow, especially after substituting fonts.
 - Supply Illustrator PostScript font names. Set `fallbackFonts` on the script serializer to allow substitutions in preference order. The script reports substitutions and stops if no requested face is available. Set `fitFallback: true` on a reflow frame to let Illustrator narrow it when a substitute can reproduce the reference breaks.
-- PDF output supports WinAnsi text with the standard Helvetica, Times and Courier faces. Map other font names explicitly with `fonts`. Font metrics can differ between outputs. JSX supports Unicode independently of the PDF proof.
+- PDF output supports WinAnsi text with the standard Helvetica, Times and Courier faces. Map other font names to loaded subsets or standard substitutes with `fonts`. Font metrics can differ between outputs. JSX supports Unicode independently of the PDF proof.
 
 Run `node packages/mondrian/examples/coastal-garden.ts` from the repository root to write all three Coastal Garden files in the current directory. An optional argument selects an existing output directory. See the [full example](https://github.com/jeremybanka/mondrian/blob/main/packages/mondrian/examples/coastal-garden.ts) for curved illustration paths and a reflowing paragraph.
 

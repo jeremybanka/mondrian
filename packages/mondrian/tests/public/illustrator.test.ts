@@ -13,6 +13,7 @@ import {
 	compileArtworkPdf,
 	compileIllustratorPdf,
 	compileIllustratorPdfAsync,
+	loadIllustratorFont,
 	withIllustratorEditing,
 	serializeIllustratorScript,
 } from "mondrian.pdf/illustrator"
@@ -268,7 +269,43 @@ it("rejects unsupported editable artwork instead of silently flattening it", () 
 	).toThrow(/nonempty/u)
 })
 
-it("requires explicit PDF substitutes for custom PostScript faces on both editable APIs", async () => {
+it("accepts reusable named subsets in public and editable artwork exports", async () => {
+	const face = await loadIllustratorFont(
+		readFileSync(
+			new URL(
+				"./fixtures/source-sans/SourceSans3-Regular.ttf",
+				import.meta.url,
+			),
+		),
+	)
+	expect(face.postscriptName).toBe("SourceSans3-Regular")
+	const options = { fonts: { [face.postscriptName]: face } }
+	const item = {
+		...copy,
+		font: face.postscriptName,
+		align: "center",
+		lines: ["well-\u200bknown"],
+	} as const
+	const art = artwork(item, { ...item, artboard: 1, lines: ["Café"] })
+	const editable = await compileIllustratorPdfAsync(art, options)
+	expect(serializePdf(editable)).toEqual(
+		serializePdf(compileIllustratorPdf(art, options)),
+	)
+	for (const pdf of [compileArtworkPdf(art, options), editable]) {
+		const file = serializePdf(pdf)
+		expect(
+			Buffer.from(file)
+				.toString("latin1")
+				.match(/\/FontFile2 /gu),
+		).toHaveLength(1)
+		expect((await readPdf(file)).pages.map((p) => p.text)).toEqual([
+			"well-known",
+			"Café",
+		])
+	}
+})
+
+it("requires explicit PDF bindings for custom PostScript faces on both editable APIs", async () => {
 	const art = artwork({ ...copy, font: "ExampleSans-Regular" })
 	expect(() => compileIllustratorPdf(art)).toThrow(
 		/ExampleSans-Regular.*options\.fonts/u,

@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
 import { lineOffset, textAdvance } from "../text-layout.ts"
 import { encodeWinAnsi, type PdfContent, type PdfFont } from "../content.ts"
-import { createPdfDocument, rectangle } from "../document-builder.ts"
+import { DocumentBuilder, rectangle } from "../document-builder.ts"
 import type { PdfDocument } from "../objects.ts"
 import type {
 	ArtworkDocument,
 	ArtworkItem,
 	ArtworkTextStyle,
 } from "./artwork.ts"
+import { createSubset, type IllustratorFont } from "./embedded-font.ts"
 import { publicFace, type FontBindings } from "./fonts.ts"
 import { lineSeparator, validateArtwork } from "./artwork.ts"
 
 export interface ArtworkPdfOptions {
-	/** Map PostScript names to public PDF substitutes. Editable exports retain the original names in Illustrator. Substitutes can change metrics and appearance. */
+	/** Bind PostScript names to loaded subsets or explicit standard substitutes. Editable exports retain the original names in Illustrator. Substitutes can change metrics and appearance. */
 	readonly fonts?: FontBindings
 }
 
@@ -56,38 +57,37 @@ function* referenceLines(item: Frame) {
 	}
 }
 
-function referenceOffset(
-	item: Frame,
-	parts: readonly Segment[],
-	fonts?: FontBindings,
-) {
-	if (item.kind !== "areaText" || !item.align || item.align === "left") return 0
-	let advance = 0
-	for (const { text, style } of parts)
-		advance += textAdvance(
-			encodeWinAnsi(text),
-			publicFace(style.font, fonts),
-			style.size,
-			style.characterSpacing,
-			style.wordSpacing,
-			style.horizontalScale,
-		)
-	return lineOffset(item.width, item.align, advance)
-}
-
 /** Lower reference lines and vector geometry through Mondrian's semantic PDF builder. */
 export function compileArtworkPdf(
 	document: ArtworkDocument,
 	options: ArtworkPdfOptions = {},
 ): PdfDocument {
 	validateArtwork(document)
-	const pdf = createPdfDocument({
+	const pdf = new DocumentBuilder({
 		...(document.outputIntent ? { outputIntent: document.outputIntent } : {}),
 		...(document.blendingSpace
 			? { blendingSpace: document.blendingSpace }
 			: {}),
 	})
 	const fonts = new Map<string, PdfFont>()
+	const subsets = new Map<IllustratorFont, ReturnType<typeof createSubset>>()
+	function resolve(style: ArtworkTextStyle) {
+		const face = publicFace(style.font, options.fonts)
+		if (typeof face === "string") {
+			let handle = fonts.get(face)
+			if (!handle) {
+				handle = pdf.standardFont(face)
+				fonts.set(face, handle)
+			}
+			return { handle, face }
+		}
+		let subset = subsets.get(face)
+		if (!subset) {
+			subset = createSubset(pdf, face)
+			subsets.set(face, subset)
+		}
+		return subset
+	}
 	function lower(item: ArtworkItem): PdfContent[] {
 		if (item.kind === "image") {
 			const source = item.source
@@ -145,13 +145,7 @@ export function compileArtworkPdf(
 					overprinting = !!(
 						style.paintState?.fillOverprint || style.paintState?.strokeOverprint
 					)
-					const face = publicFace(style.font, options.fonts)
-					let font = fonts.get(face)
-					if (!font) {
-						font = pdf.standardFont(face)
-						fonts.set(face, font)
-					}
-					t.font(font, style.size).fillColor(style.fill)
+					t.font(resolve(style).handle, style.size).fillColor(style.fill)
 					if (style.strokeColor) {
 						t.strokeColor(style.strokeColor).lineWidth(style.strokeWidth ?? 1)
 						if (item.runs || style.strokeCap)
@@ -175,15 +169,41 @@ export function compileArtworkPdf(
 				let previousOffset = 0
 				for (const { index, parts } of referenceLines(item)) {
 					if (index) t.nextLine()
-					const x = referenceOffset(item, parts, options.fonts)
+					const align =
+						item.kind === "areaText" && item.align && item.align !== "left"
+							? item.align
+							: undefined
+					let advance = 0
+					const line = parts.map(({ text, style }) => {
+						const font = resolve(style)
+						if ("layout" in font) {
+							const run = font.layout(text, style)
+							advance += run.advance
+							return { style, show: () => run.show(t) }
+						}
+						if (align)
+							advance += textAdvance(
+								encodeWinAnsi(text),
+								font.face,
+								style.size,
+								style.characterSpacing,
+								style.wordSpacing,
+								style.horizontalScale,
+							)
+						return { style, show: () => t.show(text) }
+					})
+					const x =
+						align && item.kind === "areaText"
+							? lineOffset(item.width, align, advance)
+							: 0
 					if (x !== previousOffset) t.moveText(x - previousOffset, 0)
 					previousOffset = x
-					for (const { text, style } of parts) {
+					for (const { show, style } of line) {
 						if (active !== style) {
 							apply(style)
 							active = style
 						}
-						t.show(text)
+						show()
 					}
 				}
 			})

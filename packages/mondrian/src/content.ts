@@ -4,7 +4,8 @@ import { lineOffset, textAdvance } from "./text-layout.ts"
 import type { PdfColorBuilder, PdfColorOperation } from "./color.ts"
 import { colorBuilder } from "./color.ts"
 
-import type { PdfLiteralString } from "./objects.ts"
+import type { PdfObjectBuilder } from "./object-builder.ts"
+import type { PdfDictionary, PdfLiteralString } from "./objects.ts"
 import { literalString } from "./objects.ts"
 import type { PdfCmykImageData, PdfRgbImageData } from "./print-image.ts"
 import { imagePixelCount } from "./print-image.ts"
@@ -228,10 +229,11 @@ type PdfGraphicsOperation =
 			height: number
 	  }>
 
-export interface PdfFontRecord {
-	readonly owner: symbol
-	readonly baseFont: StandardFontName
-}
+export type FontWriter = (objects: PdfObjectBuilder) => PdfDictionary
+export type PdfFontRecord = { readonly owner: symbol } & (
+	| { readonly baseFont: StandardFontName; readonly write?: never }
+	| { readonly write: FontWriter; readonly baseFont?: never }
+)
 
 interface PdfImageRecordBase {
 	readonly owner: symbol
@@ -384,6 +386,14 @@ export function createFontHandle(
 
 	const font = Object.freeze({}) as PdfFont
 	fontRecords.set(font, Object.freeze({ owner, baseFont }))
+	return font
+}
+
+// Internal backends supply pre-encoded glyphs and finish the shared subset
+// when the document's resource dictionaries are built.
+export function createEncodedFont(owner: symbol, write: FontWriter): PdfFont {
+	const font = Object.freeze({}) as PdfFont
+	fontRecords.set(font, Object.freeze({ owner, write }))
 	return font
 }
 
@@ -969,7 +979,7 @@ export function createTextContent(
 						)
 					: copyLiteralString(value)
 			const offset =
-				frame?.align && frame.align !== "left"
+				currentFont.baseFont && frame?.align && frame.align !== "left"
 					? lineOffset(
 							frame.width,
 							frame.align,

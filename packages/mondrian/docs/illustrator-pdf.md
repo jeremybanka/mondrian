@@ -58,7 +58,17 @@ M166–M169 opened directly without opening or recovery warnings. The settings w
 
 M166 showed **Don’t Color Manage**. M167, M168 and M169 selected **Profile** in **Edit → Assign Profile**, but the dropdown displayed the working space. **Save Adobe PDF → Output** distinguished the document profile from the working space and showed Document CMYK CGATS21_CRPC6.icc, Document RGB uRGB and Document CMYK CGATS21_CRPC3.icc respectively.
 
-M167 was saved separately with Preserve Illustrator Editing Capabilities, No Conversion and Include All Profiles. Reopening retained the assignment and Document CMYK CGATS21_CRPC6.icc. The reported saved ICC payload matched all 3,462,316 bytes (SHA-256 `4ea462ebcc80e2376ebf4a72bd118d1ba92c638edcd718e3c051c3a185586063`). Inspection of the saved public content and decoded native data confirmed the process numbers, single named ink, alternate, both tints and overprint settings. These ink checks were structural. No manual Attributes-panel readings or print measurements were reported for this run.
+M167 was saved separately with Preserve Illustrator Editing Capabilities, No Conversion and Include All Profiles. Reopening retained the assignment and Document CMYK CGATS21_CRPC6.icc. The reported saved ICC payload matched all 3,462,316 bytes (SHA-256 `4ea462ebcc80e2376ebf4a72bd118d1ba92c638edcd718e3c051c3a185586063`). Inspection of the saved public content and decoded native data confirmed the process numbers, single named ink, alternate, both tints and overprint settings. These initial ink checks were structural.
+
+**M167 manual supplement, Illustrator 31.0.1 on macOS.** The tester independently reopened `M167-assigned.pdf` and the existing `M167-preserving.pdf` without opening warnings. The Color and Attributes panels showed identical readings in both files.
+
+| Patch   | Color           | Overprint Fill |
+| ------- | --------------- | -------------- |
+| Process | C20 M40 Y60 K10 | Off            |
+| Quarter | TestInk 25%     | Off            |
+| Solid   | TestInk 100%    | On             |
+
+The three patches looked the same by eye across the two files. The tester closed both without saving. This check included no print or colorimetric measurements. The M166 and M168 profile observations, M167 save settings and profile verification come from the earlier run and were not repeated.
 
 Both original synthetic FOGRA controls were unmanaged. With assignment enabled, **Edit → Assign Profile** selected **Profile** and directly named Coated FOGRA39 (ISO 12647-2:2004) and Uncoated FOGRA29 (ISO 12647-2:2004) respectively.
 

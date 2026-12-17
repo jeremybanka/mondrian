@@ -60,11 +60,15 @@ M166 showed **Don’t Color Manage**. M167, M168 and M169 selected **Profile** i
 
 M167 was saved separately with Preserve Illustrator Editing Capabilities, No Conversion and Include All Profiles. Reopening retained the assignment and Document CMYK CGATS21_CRPC6.icc. The reported saved ICC payload matched all 3,462,316 bytes (SHA-256 `4ea462ebcc80e2376ebf4a72bd118d1ba92c638edcd718e3c051c3a185586063`). Inspection of the saved public content and decoded native data confirmed the process numbers, single named ink, alternate, both tints and overprint settings. These ink checks were structural. No manual Attributes-panel readings or print measurements were reported for this run.
 
+Both original synthetic FOGRA controls were unmanaged. With assignment enabled, **Edit → Assign Profile** selected **Profile** and directly named Coated FOGRA39 (ISO 12647-2:2004) and Uncoated FOGRA29 (ISO 12647-2:2004) respectively.
+
+M172 opened without a warning, with **Profile** selected and Document CMYK CGATS21_CRPC6.icc in the PDF Output panel. A separate preserving save with No Conversion and Include All Profiles reopened with the same document profile, all four squares and both Raster and Inks visible. Reported inspection of the saved file found matching ICC bytes and the exact pixel `C8 2C 4A 2C` in both representations. Illustrator wrote the public image with `/ICCBased` and `/Intent /RelativeColorimetric`. The saved native artwork retained the 20/40/60/10 process fill, both TestInk tints and overprint on the solid only. This checks preservation of an explicitly converted pixel, without establishing general support for importing Illustrator’s resaved image dictionaries.
+
 ### Desktop check procedure
 
 Open each file directly. Record the Illustrator version, color policies and any mismatch dialog. Inspect **Edit → Assign Profile** and cancel without assigning anything. Confirm the document profile label separately in **Save Adobe PDF → Output** and cancel. Select each swatch and check Color, Swatches and Attributes. Confirm the document model, single named spot, both tints and Overprint Fill. In M172, hide Raster and check that only the fourth square disappears. For each assigned CMYK proof, move a path, save a separate PDF with **Preserve Illustrator Editing Capabilities** and profile inclusion enabled, close and reopen. Repeat the checks and inspect the saved PDF’s output intent and separations independently. Record any conversion or profile omission by the save preset separately.
 
-M168 and M169 were checked on open only. The prepared raster and the coated and uncoated FOGRA proofs await desktop checks. File inspection alone cannot establish application behavior. Windows, other releases and color policies, printed color accuracy and exhaustive combinations remain unverified.
+M168, M169 and both FOGRA assignments were checked on open only. The M167 and M172 preserving saves establish the reported profile and artwork checks without a deliberate pre-save edit. File inspection alone cannot establish application behavior. Windows, other releases and color policies, printed color accuracy and exhaustive combinations remain unverified.
 
 ### Preparing mixed inputs
 

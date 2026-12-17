@@ -728,6 +728,33 @@ it("does not silently replace calibrated colors or lose empty lines", async () =
 	).rejects.toThrow(/blank lines/u)
 })
 
+it("retains a shared outer vector clip across a nested clip and restores siblings", async () => {
+	const source = raw(
+		"q 0 0 m 80 0 l 40 80 l h W n 1 2 3 4 re f q 10 10 10 10 re W n 0 0 40 40 re f Q 2 3 4 5 re f Q 5 6 7 8 re f",
+	)
+	const result = artworkFromPdf(source)
+	expect(result.layers[0]!.items).toMatchObject([
+		{
+			kind: "group",
+			clip: {
+				closed: true,
+				points: [{ at: [0, 0] }, { at: [80, 0] }, { at: [40, 80] }],
+			},
+			items: [
+				{ kind: "rectangle", at: [1, 2] },
+				{
+					kind: "group",
+					clip: [10, 0, 0, 10, 10, 10],
+					items: [{ kind: "rectangle" }],
+				},
+				{ kind: "rectangle", at: [2, 3] },
+			],
+		},
+		{ kind: "rectangle", at: [5, 6] },
+	])
+	expect(validatePdf(await withIllustratorEditing(source))).toEqual([])
+})
+
 it("scopes partial clipping rectangles through q/Q without clipping later siblings", () => {
 	const art = artworkFromPdf(
 		raw("q 20 10 12 14 re W* n 0 0 50 50 re f Q 1 2 3 4 re f"),

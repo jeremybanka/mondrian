@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import type { PdfPathGeometry } from "../authoring.ts"
 import type { PdfColor, PdfPaintState } from "../color.ts"
 import type {
 	ArtworkAnchor,
@@ -118,6 +119,17 @@ export class PdfPath {
 		}
 		this.closed = true
 	}
+	geometry(evenOdd: boolean): PdfPathGeometry {
+		const contours = [
+			...this.prior,
+			{ points: this.points, closed: this.closed },
+		]
+		return {
+			...contours[0]!,
+			...(this.prior.length ? { subpaths: contours.slice(1) } : {}),
+			...(evenOdd ? { fillRule: "evenodd" as const } : {}),
+		}
+	}
 	paint(
 		state: PaintState,
 		fill: boolean,
@@ -145,15 +157,9 @@ export class PdfPath {
 				...overlap,
 			}
 		}
-		const contours = [
-			...this.prior,
-			{ points: this.points, closed: this.closed },
-		]
 		return {
 			kind: "path",
-			...contours[0]!,
-			...(this.prior.length ? { subpaths: contours.slice(1) } : {}),
-			...(evenOdd ? { fillRule: "evenodd" as const } : {}),
+			...this.geometry(evenOdd),
 			...paint,
 			...overlap,
 		}

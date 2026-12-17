@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { itemName } from "../authoring.ts"
+import { itemName, mapGeometry } from "../authoring.ts"
 import {
 	getContentRecord,
 	getImageRecord,
@@ -66,7 +66,17 @@ export function drawBuilder(
 				forms,
 				depth + 1,
 			)
-			ctx.emit({ kind: "group", items, ...itemName(record.name) }, layer)
+			ctx.emit(
+				{
+					kind: "group",
+					items,
+					...itemName(record.name),
+					...(record.clip && {
+						clip: mapGeometry(record.clip, (p) => point(ctx.matrix, ...p)),
+					}),
+				},
+				layer,
+			)
 			continue
 		}
 		if (record.kind === "transform" || record.kind === "form") {

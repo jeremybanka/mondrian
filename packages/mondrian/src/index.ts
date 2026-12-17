@@ -2,6 +2,7 @@
 
 export type {
 	PdfContour,
+	PdfPathGeometry,
 	PdfGroupOptions,
 	PdfImagePlacement,
 	PdfMatrix,

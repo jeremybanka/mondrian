@@ -14,11 +14,17 @@ import type {
 	PdfValue,
 } from "../objects.ts"
 import { isKind } from "../parser/syntax.ts"
-import type { ArtworkDocument, ArtworkItem, ArtworkPoint } from "./artwork.ts"
+import { checkClip } from "../authoring.ts"
+import type {
+	ArtworkClip,
+	ArtworkDocument,
+	ArtworkItem,
+	ArtworkPoint,
+} from "./artwork.ts"
 import { concat, point, PdfPath, type Matrix, type Box } from "./pdf-path.ts"
 import { PdfText, type PdfArtworkOptions, type TextState } from "./pdf-text.ts"
 
-type State = TextState & { clips?: readonly Matrix[] }
+type State = TextState & { clips?: readonly ArtworkClip[] }
 type Value = PdfIndirectValue | undefined
 export interface Context {
 	images: ImageSources
@@ -374,10 +380,30 @@ export function drawContent(
 	let path = new PdfPath()
 	let text: PdfText | undefined
 	let clip = false
+	// A single clipping operation may enclose many painted objects. Buffer
+	// the shared prefix until all children are known (including Form bounds).
+	const pending: { clip: ArtworkClip; items: ArtworkItem[] }[] = []
+	let clipLayer: PdfDictionary | undefined
+	function flush(keep: number) {
+		while (pending.length > keep) {
+			const mask = pending.pop()!
+			const group: ArtworkItem = { kind: "group", ...mask }
+			if (pending.length) pending.at(-1)!.items.push(group)
+			else ctx.emit(group, clipLayer)
+		}
+	}
 	function emit(item: ArtworkItem, layer?: PdfDictionary) {
-		for (const boundary of state.clips ?? [])
-			item = { kind: "group", clip: boundary, items: [item] }
-		ctx.emit(item, layer)
+		const clips = state.clips ?? []
+		let keep = 0
+		if (layer === clipLayer)
+			while (keep < pending.length && pending[keep]!.clip === clips[keep])
+				keep++
+		flush(keep)
+		clipLayer = layer
+		for (let i = keep; i < clips.length; i++)
+			pending.push({ clip: clips[i]!, items: [] })
+		if (pending.length) pending.at(-1)!.items.push(item)
+		else ctx.emit(item, layer)
 	}
 	function active() {
 		if (!text) throw new TypeError("Expected BT")
@@ -432,20 +458,24 @@ export function drawContent(
 				case "W":
 				case "W*": {
 					const box = path.rectangle
-					if (!box) throw new TypeError("Unsupported clipping path")
-					const [x, y, right, top] = box
-					if (
-						x > 0 ||
-						y > 0 ||
-						right < ctx.board.width ||
-						top < ctx.board.height
-					) {
+					let boundary: ArtworkClip | undefined
+					if (box) {
+						const [x, y, right, top] = box
+						if (
+							x > 0 ||
+							y > 0 ||
+							right < ctx.board.width ||
+							top < ctx.board.height
+						)
+							boundary = [right - x, 0, 0, top - y, x, y]
+					} else {
+						boundary = path.geometry(op === "W*")
+						checkClip(boundary)
+					}
+					if (boundary) {
 						if ((state.clips?.length ?? 0) >= 32)
 							throw new RangeError("Too many nested clipping paths")
-						state.clips = [
-							...(state.clips ?? []),
-							[right - x, 0, 0, top - y, x, y],
-						]
+						state.clips = [...(state.clips ?? []), boundary]
 					}
 					clip = true
 					break
@@ -638,4 +668,5 @@ export function drawContent(
 	}
 	if (text || stack.length || marked.length || clip || path.points.length)
 		throw new TypeError("Unfinished content on page " + (ctx.artboard + 1))
+	flush(0)
 }

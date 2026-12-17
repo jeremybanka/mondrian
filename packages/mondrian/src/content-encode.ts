@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import { traceContour, type PdfPathGeometry } from "./authoring.ts"
 import { ColorScope } from "./color.ts"
 import type { PdfObjectBuilder } from "./object-builder.ts"
 import type { PdfDictionary } from "./objects.ts"
@@ -132,6 +133,8 @@ function encodeRecords(
 				record.kind === "group"
 					? "q\n"
 					: `q\n${record.matrix.map(number).join(" ")} cm\n`
+			if (record.kind === "group" && record.clip)
+				result += encodeClip(record.clip)
 			result += encodeRecords(
 				record.content.map(getContentRecord),
 				fonts,
@@ -253,6 +256,29 @@ function encodeRecords(
 	}
 
 	return result
+}
+
+function encodeClip(path: PdfPathGeometry) {
+	let result = ""
+	for (const contour of [path, ...(path.subpaths ?? [])])
+		traceContour(
+			{
+				moveTo(x, y) {
+					result += `${number(x)} ${number(y)} m\n`
+				},
+				lineTo(x, y) {
+					result += `${number(x)} ${number(y)} l\n`
+				},
+				curveTo(...coords) {
+					result += coords.map(number).join(" ") + " c\n"
+				},
+				closePath() {
+					result += "h\n"
+				},
+			},
+			contour,
+		)
+	return result + (path.fillRule === "evenodd" ? "W*" : "W") + " n\n"
 }
 
 function number(value: number): string {

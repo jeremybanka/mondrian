@@ -13,6 +13,7 @@ import {
 	type PdfBlendingSpace,
 	type PdfOutputIntent,
 } from "../print-image.ts"
+import { checkClip, type PdfPathGeometry } from "../authoring.ts"
 import { checkAlignment } from "../text-layout.ts"
 import { parseJpeg } from "../content.ts"
 import type {
@@ -26,6 +27,10 @@ import type {
 export type ArtworkPoint = PdfPoint
 export type ArtworkAnchor = PdfPathAnchor
 export type ArtworkContour = PdfContour
+export type ArtworkClip = PdfMatrix | PdfPathGeometry
+export function isClipMatrix(clip: ArtworkClip): clip is PdfMatrix {
+	return Array.isArray(clip)
+}
 type Paint = PdfPaint
 
 type Flow =
@@ -81,8 +86,8 @@ export type ArtworkItem = { readonly name?: string } & (
 	| {
 			readonly kind: "group"
 			readonly items: readonly ArtworkItem[]
-			/** Transform the unit square into a clipping boundary in artboard coordinates. */
-			readonly clip?: PdfMatrix
+			/** A transformed unit square or unpainted closed contours in artboard coordinates. */
+			readonly clip?: ArtworkClip
 	  }
 	| (Paint & {
 			readonly kind: "rectangle"
@@ -90,13 +95,7 @@ export type ArtworkItem = { readonly name?: string } & (
 			readonly width: number
 			readonly height: number
 	  })
-	| (Paint &
-			ArtworkContour & {
-				readonly kind: "path"
-				/** Further contours sharing one paint operation and fill rule. */
-				readonly subpaths?: readonly ArtworkContour[]
-				readonly fillRule?: "nonzero" | "evenodd"
-			})
+	| (Paint & PdfPathGeometry & { readonly kind: "path" })
 	| (TypeStyle & { readonly kind: "pointText"; readonly text: string })
 	| (TypeStyle &
 			Flow & {
@@ -323,11 +322,13 @@ function validateItem(item: ArtworkItem, path: string, depth: number) {
 			return
 		}
 		case "group":
-			if (item.clip) {
+			if (item.clip !== undefined && !isClipMatrix(item.clip)) {
+				checkClip(item.clip)
+			} else if (item.clip) {
 				const [a, b, c, d] = item.clip
 				check(
 					item.clip.length === 6 &&
-						item.clip.every(Number.isFinite) &&
+						Array.from(item.clip).every(Number.isFinite) &&
 						Math.abs(a * d - b * c) > 1e-10,
 					path + ".clip",
 					"an invertible clipping rectangle",

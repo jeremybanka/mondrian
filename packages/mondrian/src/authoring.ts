@@ -39,14 +39,15 @@ interface Placement {
 	readonly width: number
 	readonly height: number
 }
-export type PdfPathOptions = Named &
-	PdfPaint &
-	PdfContour & {
-		readonly subpaths?: readonly PdfContour[]
-		readonly fillRule?: "nonzero" | "evenodd"
-	}
+export interface PdfPathGeometry extends PdfContour {
+	readonly subpaths?: readonly PdfContour[]
+	readonly fillRule?: "nonzero" | "evenodd"
+}
+export type PdfPathOptions = Named & PdfPaint & PdfPathGeometry
 export type PdfRectangleOptions = Named & PdfPaint & Placement
 export interface PdfGroupOptions extends Named {
+	/** Closed contours in the same coordinate space as the children. No paint is applied. */
+	readonly clip?: PdfPathGeometry
 	readonly content: readonly PdfContent[]
 }
 export interface PdfImagePlacement extends Placement {
@@ -233,11 +234,21 @@ export function textContent(owner: symbol, options: PdfTextOptions) {
 	)
 }
 
-function segment(
-	g: PdfGraphicsBuilder,
-	from: PdfPathAnchor,
-	to: PdfPathAnchor,
-) {
+interface PathSink {
+	moveTo(x: number, y: number): void
+	lineTo(x: number, y: number): void
+	curveTo(
+		x1: number,
+		y1: number,
+		x2: number,
+		y2: number,
+		x: number,
+		y: number,
+	): void
+	closePath(): void
+}
+
+function segment(g: PathSink, from: PdfPathAnchor, to: PdfPathAnchor) {
 	if (from.outgoing || to.incoming)
 		g.curveTo(
 			...(from.outgoing ?? from.at),
@@ -246,7 +257,7 @@ function segment(
 		)
 	else g.lineTo(...to.at)
 }
-function contour(g: PdfGraphicsBuilder, { points, closed }: PdfContour) {
+function checkContour({ points, closed }: PdfContour) {
 	if (
 		typeof closed !== "boolean" ||
 		!Array.isArray(points) ||
@@ -258,6 +269,8 @@ function contour(g: PdfGraphicsBuilder, { points, closed }: PdfContour) {
 		if (p.incoming !== undefined) point(p.incoming)
 		if (p.outgoing !== undefined) point(p.outgoing)
 	}
+}
+export function traceContour(g: PathSink, { points, closed }: PdfContour) {
 	const first: PdfPathAnchor = points[0]!,
 		last: PdfPathAnchor = points[points.length - 1]!
 	g.moveTo(...first.at)
@@ -265,6 +278,47 @@ function contour(g: PdfGraphicsBuilder, { points, closed }: PdfContour) {
 	if (closed) {
 		if (last.outgoing || first.incoming) segment(g, last, first)
 		g.closePath()
+	}
+}
+
+function checkGeometry(path: PdfPathGeometry) {
+	checkContour(path)
+	if (path.subpaths !== undefined) {
+		if (!Array.isArray(path.subpaths))
+			throw new TypeError("Expected an array of subpaths")
+		for (const part of path.subpaths) checkContour(part)
+	}
+}
+
+export function checkClip(path: PdfPathGeometry) {
+	checkGeometry(path)
+	if (!path.closed || path.subpaths?.some((part) => !part.closed))
+		throw new TypeError("Expected closed clipping contours")
+	if (
+		path.fillRule !== undefined &&
+		path.fillRule !== "evenodd" &&
+		path.fillRule !== "nonzero"
+	)
+		throw new TypeError("Expected clipping rule nonzero or evenodd")
+}
+
+// Keep only geometry, without retaining a caller's mutable points or path paint.
+export function mapGeometry(
+	path: PdfPathGeometry,
+	map: (p: PdfPoint) => PdfPoint,
+): PdfPathGeometry {
+	const contour = ({ points, closed }: PdfContour) => ({
+		closed,
+		points: points.map((p) => ({
+			at: map(p.at),
+			...(p.incoming && { incoming: map(p.incoming) }),
+			...(p.outgoing && { outgoing: map(p.outgoing) }),
+		})),
+	})
+	return {
+		...contour(path),
+		...(path.subpaths && { subpaths: path.subpaths.map(contour) }),
+		...(path.fillRule && { fillRule: path.fillRule }),
 	}
 }
 
@@ -296,16 +350,13 @@ function paintContent(
 }
 
 export function pathContent(owner: symbol, options: PdfPathOptions) {
+	checkGeometry(options)
 	return paintContent(
 		owner,
 		options,
 		(g) => {
-			contour(g, options)
-			if (options.subpaths !== undefined) {
-				if (!Array.isArray(options.subpaths))
-					throw new TypeError("Expected an array of subpaths")
-				for (const subpath of options.subpaths) contour(g, subpath)
-			}
+			traceContour(g, options)
+			for (const subpath of options.subpaths ?? []) traceContour(g, subpath)
 		},
 		options.fillRule,
 	)

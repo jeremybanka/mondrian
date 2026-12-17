@@ -244,6 +244,54 @@ await writeFile("garden-editable.pdf", serializePdf(editable))
 - `garden.pdf` uses standard PDF optional content groups and contains no private Illustrator data. Illustrator may split lines or flatten layers on import.
 - `garden-editable.pdf` contains a standard layered page and a separately generated Illustrator document in the page’s `PieceInfo`. Generation works in browsers and Node.js without an Illustrator installation, template or saved specimen. Regenerate both representations from the artwork after edits. Changing the compiled PDF page alone leaves the Illustrator artwork out of sync.
 
+### Clip a group to a vector path
+
+Use a closed contour as the group’s `clip`. For example, these two curved segments form a lens. The full rectangle and label remain independently editable in Illustrator.
+
+```ts
+import {
+	createPdfDocument,
+	rectangle,
+	rgb,
+	type PdfPathGeometry,
+} from "mondrian.pdf"
+import { withIllustratorEditing } from "mondrian.pdf/illustrator"
+
+const pdf = createPdfDocument()
+const lens: PdfPathGeometry = {
+	closed: true,
+	points: [
+		{ at: [10, 50], incoming: [30, 10], outgoing: [30, 90] },
+		{ at: [150, 50], incoming: [130, 90], outgoing: [130, 10] },
+	],
+}
+const tile = pdf.group({
+	name: "Lens",
+	clip: lens,
+	content: [
+		pdf.rectangle({
+			at: [0, 0],
+			width: 160,
+			height: 100,
+			fill: rgb(0, 0.38, 0.48),
+		}),
+		pdf.text({
+			at: [56, 45],
+			text: "Water",
+			font: pdf.standardFont("Helvetica"),
+			size: 16,
+			fill: rgb(1, 1, 1),
+		}),
+	],
+})
+pdf.setPages(pdf.page({ mediaBox: rectangle(0, 0, 160, 100), content: [tile] }))
+const editable = await withIllustratorEditing(pdf)
+```
+
+For an artwork export, use `{ kind: "group", clip: lens, items }`. All anchors and handles are absolute in the group’s coordinate space. The last outgoing and first incoming handles define the closing curve. The mask contributes no paint. Add closed `subpaths` and use `fillRule: "evenodd"` to cut alternating holes, or use the default `"nonzero"` and reverse the inner contour to make a hole. Apply a builder transform to the whole group to move mask and contents together.
+
+Artwork groups still accept a matrix transforming the unit square. When reading an artwork group, check `clip && "points" in clip` for vector geometry. See the [rounded bands, compound holes and rotated image example](examples/illustrator-vector-clips.ts) and the [desktop evidence](docs/illustrator-pdf.md#vector-clipping-groups).
+
 ### Embed a font subset in the public PDF
 
 When you compile from artwork, pass the bytes of each licensed static TrueType or OpenType CFF face to `loadIllustratorFont`. Use its PostScript name for the artwork’s `font` and the matching entry in `fonts`. For example, given `fontBytes: Uint8Array` for Source Sans 3 Regular and artwork using `font: "SourceSans3-Regular"`, you can write the following.
@@ -338,7 +386,7 @@ The main PDF library, the artwork bridge, JSX generation and standard PDF export
 
 ### Convert a Mondrian PDF to artwork
 
-Pass the live Mondrian builder to `artworkFromPdf(pdf)` to keep object names, group hierarchy and exact text frames, including one-line paragraphs. This route reads the builder directly. Explicit frame geometry takes precedence over the `areaText` callback. Groups must stay within one layer. The script exporter supports groups and hidden layers. For the experimental editable PDF, keep the layers visible and the items flat.
+Pass the live Mondrian builder to `artworkFromPdf(pdf)` to keep object names, group hierarchy and exact text frames, including one-line paragraphs. This route reads the builder directly. Explicit frame geometry takes precedence over the `areaText` callback. Groups must stay within one layer. The script and editable PDF exporters support nested groups and hidden layers.
 
 Passing `pdf.compile()` or `parsePdf(bytes)` reads public PDF page content. Ordinary PDF output contains the visible drawing and optional-content layers. It omits the builder’s editing hints. Both routes return an ordinary `ArtworkDocument` and ignore private Illustrator data.
 
@@ -369,9 +417,9 @@ await writeFile(
 
 The example supplies the known dimensions of a paragraph. PDF records glyph positions but usually omits the original frame and the distinction between hard and soft breaks. Only the standalone `artworkFromPdf` bridge infers a frame. Without a callback, compatible lines advanced with `nextLine()` inside one text object become a reflowing frame extending to the right edge of the artboard. Its top sits one font size above the first baseline and its bottom a quarter of a font size below the last. Independently positioned labels and separate text objects stay separate. The callback receives each candidate, including single lines, and can return a frame or `null` for point labels. Check the result for overflow and unintended rewrapping.
 
-- Each page becomes an artboard in points. The bridge applies page origins, rotations, user units and content transforms. PDF optional content groups supply layer names and initial visibility. Paint order takes precedence over panel order. Unlayered artwork gets generated layers. The public PDF reader cannot recover object names or logical groups. Both routes generate artboard names and omit embedded fonts and general metadata.
+- Each page becomes an artboard in points. The bridge applies page origins, rotations, user units and content transforms. PDF optional content groups supply layer names and initial visibility. Paint order takes precedence over panel order. Unlayered artwork gets generated layers. The public PDF reader reconstructs shared clipping scopes but cannot recover arbitrary logical groups or object names. Both routes generate artboard names and omit embedded fonts and general metadata.
 - The bridge reads RGB, gray, CMYK and linear CMYK or RGB spot paint, solid strokes, rectangles, straight and cubic paths, compound contours, simple Form XObjects and WinAnsi text with invertible transforms. The 12 standard WinAnsi faces map to installed Arial, Times New Roman and Courier New variants by default. Use `fonts` to map PDF BaseFont names to installed Illustrator PostScript names. Text converted to outlines remains paths.
-- Conversion throws on unsupported painting operations, with the page, operator and decoded offset when available. Examples include image masks with mattes, nonlinear spot tints, non-normal blending, arbitrary unmodeled clipping paths, dashes, nonuniform strokes, positioned glyphs, custom character maps and conflicting layer orders. Form instances expand into independent artwork. A Form boundary that may cut into artwork becomes a clipping group, including when the Form is rotated. The PDF reader also accepts axis-aligned rectangle clips followed by the end-path operator. The output format still has its own restrictions.
+- Conversion throws on unsupported painting operations, with the page, operator and decoded offset when available. Examples include image masks with mattes, nonlinear spot tints, non-normal blending, clipping combined with painting in one path operation, dashes, nonuniform strokes, positioned glyphs, custom character maps and conflicting layer orders. Form instances expand into independent artwork. A Form boundary that may cut into artwork becomes a clipping group, including when the Form is rotated. The PDF reader accepts explicitly closed paths followed by `W n` or `W* n`, including compound contours and transformed rectangles. It groups contiguous children sharing a clip on the same layer. The output format still has its own restrictions.
 
 Run `node packages/mondrian/examples/illustrator-from-pdf.ts` after building to produce the Coastal Garden and compound-path comparisons as PDFs and scripts.
 

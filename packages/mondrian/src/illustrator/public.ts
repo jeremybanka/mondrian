@@ -9,6 +9,7 @@ export type {
 	ArtworkPoint,
 	ArtworkAnchor,
 	ArtworkContour,
+	ArtworkClip,
 } from "./artwork.ts"
 export {
 	serializeIllustratorScript,

@@ -194,6 +194,15 @@ export function compileArtworkPdf(
 							)
 						return { style, show: () => t.show(text) }
 					})
+					// Tc advances the pen after every glyph, including across style
+					// boundaries. Only the last glyph's tracking falls outside the line.
+					// A trailing break opportunity can occupy a run of its own.
+					if (align) {
+						const last = parts.findLast(({ text }) => text.length > 0)?.style
+						if (last?.characterSpacing)
+							advance -=
+								last.characterSpacing * ((last.horizontalScale ?? 100) / 100)
+					}
 					const x =
 						align && item.kind === "areaText"
 							? lineOffset(item.width, align, advance)

@@ -167,9 +167,9 @@ it("measures each styled segment and indexes the next run from the UTF-16 story"
 		],
 	})
 	const pdf = compileIllustratorPdf(document, { fonts: { Custom: "Courier" } })
-	// (12 pt of glyphs + 1 pt tracking + 1 pt word spacing) at 50%, then 24 pt on line two.
-	expect(page(pdf)).toContain("0 1 -1 0 20 70 Tm\n16 TL\n53 0 Td\n(A ) Tj")
-	expect(page(pdf)).toContain("T*\n-17 0 Td\n/F0 20 Tf")
+	// (12 pt of glyphs + one 0.5 pt gap + 1 pt word spacing) at 50%, then 24 pt on line two.
+	expect(page(pdf)).toContain("0 1 -1 0 20 70 Tm\n16 TL\n53.25 0 Td\n(A ) Tj")
+	expect(page(pdf)).toContain("T*\n-17.25 0 Td\n/F0 20 Tf")
 	expect(page(pdf)).toContain("(BC) Tj")
 	expect(data(pdf)).toContain(story("A \u200bBC"))
 })

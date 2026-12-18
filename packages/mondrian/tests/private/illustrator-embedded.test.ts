@@ -135,6 +135,45 @@ it("snapshots the source, reuses subsets within one file and extracts accented c
 	)
 })
 
+it("aligns only the gaps between glyphs and keeps native tracking on the full story", async () => {
+	const options = await sourceSans()
+	for (const font of [regular, bold]) {
+		const items = (["left", "center", "right"] as const).map((align, i) => ({
+			...type,
+			font,
+			size: 10,
+			kind: "areaText" as const,
+			at: [20, 85 - i * 30] as const,
+			width: 120,
+			height: 29,
+			firstBaseline: 11,
+			leading: 12,
+			align,
+			flow: "fixed" as const,
+			lines: ["H", "HHH"],
+		}))
+		const origins = async (characterSpacing: number) => {
+			const art = paragraphs(
+				...items.map((item) => ({ ...item, characterSpacing })),
+			)
+			const bytes = serializePdf(await compileIllustratorPdfAsync(art, options))
+			if (characterSpacing)
+				expect(engine(extract(bytes).native).match(/\/8 100\b/gu)).toHaveLength(
+					3,
+				)
+			const { pageCharacters } = await readPdf(bytes)
+			return pageCharacters[0]!.filter((c) => c.text === "H").map((c) => c.x)
+		}
+		const plain = await origins(0)
+		const tracked = await origins(1)
+		// One H never moves. For HHH only the two gaps expand.
+		expect(tracked).toHaveLength(12)
+		const shifts = [0, 0, 1, 2, 0, -1, 0, 1, 0, -2, -1, 0]
+		for (const [i, x] of tracked.entries())
+			expect(x - plain[i]!).toBeCloseTo(shifts[i]!, 3)
+	}
+})
+
 it("includes word and character spacing, horizontal scale and mixed substitutes in right alignment", async () => {
 	const options = await sourceSans()
 	const text: ArtworkItem = {
@@ -156,7 +195,7 @@ it("includes word and character spacing, horizontal scale and mixed substitutes 
 				characterSpacing: 1,
 				horizontalScale: 75,
 			},
-			{ ...type, font: "Helvetica", length: 1 },
+			{ ...type, font: "Helvetica", length: 1, characterSpacing: -0.6 },
 		],
 	}
 	const result = await readPdf(

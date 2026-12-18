@@ -1,5 +1,11 @@
 # mondrian.pdf
 
+## 0.2.1
+
+### Patch Changes
+
+- 52212f4: Center and right-align tracked area text in PDF pages exported from Illustrator artwork using only the spacing between glyphs. A single glyph now stays in place when tracking changes. Editable Illustrator tracking is unchanged.
+
 ## 0.2.0
 
 ### Minor Changes
